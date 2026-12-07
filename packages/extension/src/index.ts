@@ -12,6 +12,7 @@ import { HistoryBridge, committedEntryId, headEvent } from "./history"
 import { cwdDescriptor, defaultInstanceName } from "./identity"
 import { InteractionBridge } from "./interaction"
 import { LifecycleBridge, projectSessionTree, type SessionTreeNode } from "./lifecycle"
+import { showPresence, type StatusSink } from "./presence"
 import { SessionBridge } from "./session-bridge"
 
 function note(message: string): void {
@@ -79,6 +80,8 @@ export default function piSwitch(pi: ExtensionAPI) {
   let completion: CompletionBridge | undefined
   /** The live context of the bound session: where `history.page` reads from. */
   let sessionContext: ExtensionContext | undefined
+  /** The terminal footer the presence line is drawn in, while a session is bound. */
+  let presenceUi: StatusSink | undefined
 
   // Registered once per load, because pi hands session control to a command
   // handler only: the browser's lifecycle actions are parked in the relay and
@@ -92,6 +95,10 @@ export default function piSwitch(pi: ExtensionAPI) {
   })
 
   const closeConnection = (reason: string) => {
+    // The binding is over: nothing is watching it any more, whatever the socket
+    // still says on its way out.
+    if (presenceUi) showPresence(presenceUi, 0)
+    presenceUi = undefined
     interactions?.handleSessionShutdown()
     connection?.close(reason)
     connection = undefined
@@ -182,6 +189,10 @@ export default function piSwitch(pi: ExtensionAPI) {
         announceHead(ctx)
         completion?.push()
       },
+      onPresence: (count) => {
+        interactions?.handlePresence(count)
+        if (presenceUi) showPresence(presenceUi, count)
+      },
       onRequest: (frame: Envelope) => {
         if (frame.type === "plugin.listPending") {
           interactions?.handleListPending(frame, String(frame.requestId))
@@ -199,6 +210,7 @@ export default function piSwitch(pi: ExtensionAPI) {
     }
 
     connection = established
+    presenceUi = ctx.ui
     bridge = new SessionBridge({ send: (event) => established.sendEvent(event) })
     const session = ctx.sessionManager
     commands = new CommandBridge({

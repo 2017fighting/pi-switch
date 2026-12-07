@@ -171,6 +171,41 @@ describe("extension connection", () => {
     })
   })
 
+  test("the server's presence count reaches onPresence, and a cut socket reports nobody watching", async () => {
+    server = startServer({
+      token: TOKEN,
+      hostname: "127.0.0.1",
+      port: 0,
+      logLevel: "silent",
+    })
+
+    browser = await openPeer(`ws://127.0.0.1:${server.port}/`, { Origin: server.origin })
+    browser.send({ v: 1, type: "hello", role: "web", protocol: { min: 1, max: 1 } })
+    await browser.waitFor("tree.snapshot")
+
+    const counts: number[] = []
+    connection = new ExtensionConnection({
+      server: `ws://127.0.0.1:${server.port}`,
+      token: TOKEN,
+      hello: {
+        instanceId: "presence-instance",
+        machine: { id: "machine-1", name: "workstation" },
+        cwd: { path: "/home/dev/project", label: "~/project" },
+        name: "presence",
+      },
+      onPresence: (count) => counts.push(count),
+    })
+    connection.start()
+    await browser.waitFor("instance.joined")
+
+    browser.send({ v: 1, type: "history.subscribe", instanceId: "presence-instance" })
+    await waitUntil(() => counts.includes(1), "the browser to be counted")
+
+    connection.close("test_done")
+    // The socket is gone, so the terminal must not keep claiming a watcher.
+    await waitUntil(() => counts.at(-1) === 0, "the count to drop on close")
+  })
+
   test("a cut socket dials again with the same instance id and resumes heartbeats", async () => {
     interface Accepted {
       close(code?: number, reason?: string): void

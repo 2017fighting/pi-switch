@@ -95,6 +95,28 @@ export function applyPending(state: InteractionState, requests: InteractionReque
 }
 
 /**
+ * The machine's corrected open set after a reattach: the cards it names are the
+ * cards there are. One opened while the socket was down appears, one answered
+ * at the terminal meanwhile disappears, and a card that is still open keeps its
+ * attempt and its rejection so a person's typing is not thrown away.
+ */
+export function applyPendingSet(
+  state: InteractionState,
+  requests: InteractionRequestRecord[],
+): InteractionState {
+  const open = new Map(state.map((card) => [card.request.interactionId, card]))
+
+  const next = requests.map((request) => {
+    const existing = open.get(request.interactionId)
+    if (!existing) return { request }
+    return existing.request === request ? existing : { ...existing, request }
+  })
+
+  const unchanged = next.length === state.length && next.every((card, index) => card === state[index])
+  return unchanged ? state : next
+}
+
+/**
  * This window's attempt is with the plugin. A second submit while it waits is
  * ignored: first answer wins, and the card must not race itself.
  */

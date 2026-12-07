@@ -609,6 +609,21 @@ export const heartbeatSchema = Type.Object(
 )
 
 /**
+ * Presence is server -> extension, never a request: the server counts the web
+ * clients watching this instance's socket-bound subscription and tells the
+ * machine, which drives the terminal's status line and the SDK's
+ * `hasRemoteClient()`. The extension never asks.
+ */
+export const presenceEventSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("presence.updated"),
+    remoteClients: Type.Integer({ minimum: 0 }),
+  },
+  { additionalProperties: false },
+)
+
+/**
  * The extension-side rename announcement. The server fans the same type out to
  * web clients with an `instance` object instead of a bare `name`.
  */
@@ -1219,6 +1234,7 @@ export type HelloExtension = Static<typeof helloExtensionSchema>
 export type HelloRejected = Static<typeof helloRejectedSchema>
 export type Heartbeat = Static<typeof heartbeatSchema>
 export type InstanceUpdateRequest = Static<typeof instanceUpdateRequestSchema>
+export type PresenceUpdated = Static<typeof presenceEventSchema>
 export type RecordKind = Static<typeof recordKindSchema>
 export type RecordRole = Static<typeof recordRoleSchema>
 export type RecordOrigin = Static<typeof recordOriginSchema>
@@ -1407,6 +1423,19 @@ export const interactionClosedRecordSchema = Type.Object(
   { additionalProperties: false },
 )
 
+/**
+ * The one place anything outside a capability reads inside its payload: the id
+ * naming which interaction a record is about. The server needs it to hold an
+ * instance's open set, to diff that set after a reattach and to answer
+ * `hasPendingInteraction`; every other field stays opaque, and the frame is
+ * still relayed without being rewritten.
+ */
+export function interactionIdOf(payload: unknown): string | undefined {
+  if (typeof payload !== "object" || payload === null) return undefined
+  const value = (payload as { interactionId?: unknown }).interactionId
+  return typeof value === "string" ? value : undefined
+}
+
 const interactionRequestPayload = interactionRequestRecordSchema
 const interactionAnswerPayload = interactionAnswerRecordSchema
 const interactionResultPayload = interactionResultRecordSchema
@@ -1458,6 +1487,30 @@ export const pluginInteractionResultFrameSchema = pluginFrameSchema(
 export const pluginInteractionClosedFrameSchema = pluginFrameSchema(
   "plugin.interaction.closed",
   interactionClosedPayload,
+)
+
+/** The open set itself, as the server hands it to browsers after a reattach. */
+const interactionPendingPayload = Type.Object(
+  { requests: Type.Array(interactionRequestPayload) },
+  { additionalProperties: false },
+)
+
+/**
+ * The corrected open set for one instance, server -> web: every interaction the
+ * machine still holds, after a reattach or a drawn-out answer. A browser replaces
+ * its cards with it, so a question opened while the socket was down appears and
+ * one answered elsewhere meanwhile disappears. The extension never writes this
+ * frame; only the server, which has just diffed `plugin.listPending`, does.
+ */
+export const pluginInteractionPendingFrameSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("plugin.interaction.pending"),
+    seq: Type.Integer(),
+    instanceId: Type.String(),
+    payload: interactionPendingPayload,
+  },
+  { additionalProperties: false },
 )
 
 /** A browser's answer: the web hop names the instance, the extension hop does not. */
@@ -1581,6 +1634,7 @@ export type InteractionSource = Static<typeof interactionSourceSchema>
 export type PluginInteractionRequestFrame = Static<typeof pluginInteractionRequestFrameSchema>
 export type PluginInteractionResultFrame = Static<typeof pluginInteractionResultFrameSchema>
 export type PluginInteractionClosedFrame = Static<typeof pluginInteractionClosedFrameSchema>
+export type PluginInteractionPendingFrame = Static<typeof pluginInteractionPendingFrameSchema>
 
 export type PluginInteractionRequestEvent = Static<typeof pluginInteractionRequestEventSchema>
 export type PluginInteractionResultEvent = Static<typeof pluginInteractionResultEventSchema>
@@ -1631,6 +1685,7 @@ export type ServerFrame =
   | InstanceLeft
   | InstanceSnapshot
   | HelloRejected
+  | PresenceUpdated
   | SessionFrame
   | ResponseFrame
   | HistoryPageFrame
@@ -1658,6 +1713,7 @@ export type PluginFrameUnion =
   | PluginInteractionRequestFrame
   | PluginInteractionResultFrame
   | PluginInteractionClosedFrame
+  | PluginInteractionPendingFrame
 
 export type ClientFrame =
   | HelloWeb

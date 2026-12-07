@@ -46,6 +46,8 @@ export interface ExtensionConnectionOptions {
    * cancel. The capability that owns it decides what the frame means.
    */
   onPlugin?: (frame: Envelope) => void
+  /** How many browsers the server counts on this instance, on every change. */
+  onPresence?: (remoteClients: number) => void
   onLog?: (message: string) => void
   /**
    * A request the server relayed onto this socket (`history.page`,
@@ -152,6 +154,10 @@ export class ExtensionConnection {
         this.#log(`server refused ${this.#options.hello.instanceId}: ${String(read.frame.code)}`)
         return
       }
+      if (read.frame.type === "presence.updated" && typeof read.frame.remoteClients === "number") {
+        this.#options.onPresence?.(read.frame.remoteClients)
+        return
+      }
       if (read.frame.type.startsWith("cmd.")) {
         this.#options.onCommand?.(read.frame)
         return
@@ -180,6 +186,9 @@ export class ExtensionConnection {
     socket.onclose = (event) => {
       if (this.#socket !== socket) return
       this.#socket = undefined
+      // A cut socket watches nothing: the terminal must not keep claiming a web
+      // client until the server has counted the new socket's watchers.
+      this.#options.onPresence?.(0)
       this.#stopHeartbeat()
       this.#stopFlush()
       if (this.#closed) return
@@ -237,6 +246,7 @@ export class ExtensionConnection {
   /** Close cleanly, so the server skips stale and removes the instance now. */
   close(reason = "session_shutdown"): void {
     this.#closed = true
+    this.#options.onPresence?.(0)
     this.#stopHeartbeat()
     this.#stopFlush()
     if (this.#reconnect) clearTimeout(this.#reconnect)

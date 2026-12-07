@@ -125,6 +125,9 @@ interface SocketData {
   instanceId?: string
   client?: HubClient
   unsubscribe?: () => void
+  /** The instance this browser watches, and how to stop watching it. */
+  unwatch?: () => void
+  watched?: string
   transport?: ServerTransportSocket
   /** The web hop's chunking and backpressure outbox; absent on the extension hop. */
   fanout?: FanoutSocket
@@ -305,6 +308,8 @@ export function startServer(options: ServerOptions): RunningServer {
       },
       close(socket, code, reason) {
         if (socket.data.unsubscribe) socket.data.unsubscribe()
+        socket.data.unwatch?.()
+        socket.data.unwatch = undefined
         for (const [key, request] of pending) {
           if (request.requester === socket) pending.delete(key)
         }
@@ -747,7 +752,14 @@ export function startServer(options: ServerOptions): RunningServer {
 
     if (socket.data.role === "web" && frame.type === "history.subscribe") {
       if (!checkRead(historySubscribeSchema, frame)) return
-      const snapshot = hub.snapshot(frame.instanceId as string)
+      const instanceId = frame.instanceId as string
+      const client = socket.data.client
+      if (client && socket.data.watched !== instanceId) {
+        socket.data.unwatch?.()
+        socket.data.watched = instanceId
+        socket.data.unwatch = hub.watch(instanceId, client)
+      }
+      const snapshot = hub.snapshot(instanceId)
       if (snapshot) send(socket, snapshot)
       return
     }
@@ -874,13 +886,17 @@ export function startServer(options: ServerOptions): RunningServer {
   function relayListPendingReply(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
     const instanceId = socket.data.instanceId
     if (!instanceId || typeof frame.requestId !== "string") return
+    if (!checkRead(pluginListPendingReplySchema, frame)) return
+
+    // The hub writes one `plugin.listPending` of its own after a reattach; that
+    // answer corrects the open set rather than being relayed to a browser.
+    if (hub.reconcilePending(instanceId, frame as unknown as PluginListPendingReply)) return
 
     const key = pendingKey(instanceId, frame.requestId)
     const request = pending.get(key)
     if (!request) return
     pending.delete(key)
 
-    if (!checkRead(pluginListPendingReplySchema, frame)) return
     send(request.requester, {
       ...(frame as unknown as PluginListPendingReply),
       instanceId,

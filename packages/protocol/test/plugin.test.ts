@@ -7,12 +7,14 @@ import {
   pluginInteractionAnswerRequestSchema,
   pluginInteractionClosedFrameSchema,
   pluginInteractionClosedEventSchema,
+  pluginInteractionPendingFrameSchema,
   pluginInteractionRequestEventSchema,
   pluginInteractionRequestFrameSchema,
   pluginInteractionResultEventSchema,
   pluginListPendingReplySchema,
   pluginListPendingRequestSchema,
   pluginListPendingFrameSchema,
+  interactionIdOf,
 } from "../src/index"
 
 /** The SDK's records are opaque here: nothing in this package reads these fields. */
@@ -165,5 +167,49 @@ describe("the opaque plugin family", () => {
         payload: { ...requestRecord, futureField: true },
       }),
     ).toBe(true)
+  })
+})
+
+describe("the corrected open set after a reattach", () => {
+  test("the server's pending frame carries the machine's open requests with the instance and a seq", () => {
+    expect(
+      checkWrite(pluginInteractionPendingFrameSchema, {
+        v: 1,
+        type: "plugin.interaction.pending",
+        seq: 12,
+        instanceId: "instance-1",
+        payload: { requests: [requestRecord] },
+      }),
+    ).toBe(true)
+  })
+
+  test("an empty set is written, not omitted: the browser must be able to drop everything", () => {
+    expect(
+      checkWrite(pluginInteractionPendingFrameSchema, {
+        v: 1,
+        type: "plugin.interaction.pending",
+        seq: 13,
+        instanceId: "instance-1",
+        payload: { requests: [] },
+      }),
+    ).toBe(true)
+    expect(
+      checkWrite(pluginInteractionPendingFrameSchema, {
+        v: 1,
+        type: "plugin.interaction.pending",
+        seq: 13,
+        instanceId: "instance-1",
+        payload: {},
+      }),
+    ).toBe(false)
+  })
+
+  test("the only field read inside a payload is the interaction id", () => {
+    expect(interactionIdOf(requestRecord)).toBe("interaction-1")
+    expect(interactionIdOf({ interactionId: "interaction-2", anything: [1, 2] })).toBe("interaction-2")
+    expect(interactionIdOf({})).toBeUndefined()
+    expect(interactionIdOf({ interactionId: 2 })).toBeUndefined()
+    expect(interactionIdOf("a string")).toBeUndefined()
+    expect(interactionIdOf(null)).toBeUndefined()
   })
 })

@@ -5,6 +5,7 @@ import { GenericInteractionCard, InteractionCards } from "../src/InteractionCard
 import {
   applyClosed,
   applyPending,
+  applyPendingSet,
   applyRelayError,
   applyRequest,
   applyResult,
@@ -50,6 +51,38 @@ describe("the interaction reducer", () => {
 
     expect(replayed.map((card) => card.request.interactionId)).toEqual(["interaction-1", "interaction-2"])
     expect(replayed[0]!.request.payload).toEqual(deployQuestion.payload)
+  })
+
+  test("the corrected set after a reattach adds what was asked while disconnected", () => {
+    const corrected = applyPendingSet(oneCard(), [deployQuestion, secondQuestion])
+
+    expect(corrected.map((card) => card.request.interactionId)).toEqual(["interaction-1", "interaction-2"])
+  })
+
+  test("the corrected set drops a question answered elsewhere during the gap", () => {
+    const both = applyPending(oneCard(), [deployQuestion, secondQuestion])
+    const corrected = applyPendingSet(both, [secondQuestion])
+
+    expect(corrected.map((card) => card.request.interactionId)).toEqual(["interaction-2"])
+    expect(applyPendingSet(both, [])).toEqual([])
+  })
+
+  test("a card that stays open keeps its attempt and its rejection across the correction", () => {
+    const rejected = applyResult(markAttempt(oneCard(), "interaction-1", "attempt-1"), {
+      interactionId: "interaction-1",
+      requestId: "attempt-1",
+      ok: false,
+      reason: "say more",
+    })
+    const corrected = applyPendingSet(rejected, [deployQuestion])
+
+    expect(corrected[0]!.rejection).toEqual({ reason: "say more" })
+  })
+
+  test("an identical set is the same state, so nothing repaints", () => {
+    const state = oneCard()
+    expect(applyPendingSet(state, [deployQuestion])).toBe(state)
+    expect(applyPendingSet(emptyInteractions, [])).toBe(emptyInteractions)
   })
 
   test("this window's first attempt wins: a second submit while it waits is ignored", () => {
