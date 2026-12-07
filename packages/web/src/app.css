@@ -702,6 +702,45 @@ html {
   font-size: var(--text-xs);
 }
 
+.completion-popup {
+  margin: 0;
+  padding: 0.25rem;
+  list-style: none;
+  max-height: 14rem;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+}
+
+.completion-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.completion-item[data-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.completion-label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.completion-description {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .composer-input {
   width: 100%;
   min-height: 3.25rem;

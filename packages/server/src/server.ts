@@ -8,6 +8,11 @@ import {
   cmdSessionListRequestSchema,
   cmdSessionRequestSchema,
   cmdSessionTreeRequestSchema,
+  completionListEventSchema,
+  completionListRequestSchema,
+  completionQueryRelaySchema,
+  completionQueryRequestSchema,
+  completionResultsEventSchema,
   encodeFrame,
   helloExtensionSchema,
   helloWebSchema,
@@ -38,11 +43,16 @@ import {
   type CmdSessionRequest,
   type CmdSessionTree,
   type CommandFrame,
+  type CompletionListEvent,
+  type CompletionQueryRelay,
+  type CompletionQueryRequest,
+  type CompletionResultsEvent,
   type Envelope,
   type HelloExtension,
   type HelloRejected,
   type HistoryRequest,
   type ProtocolRange,
+  type RelayedRequest,
   type ResAbortEvent,
   type ResErrorEvent,
   type ResPromptEvent,
@@ -259,7 +269,7 @@ export function startServer(options: ServerOptions): RunningServer {
    */
   function send(
     socket: Bun.ServerWebSocket<SocketData>,
-    frame: ServerFrame | CommandFrame | HistoryRequest,
+    frame: ServerFrame | CommandFrame | RelayedRequest,
   ) {
     try {
       socket.send(encodeFrame(frame))
@@ -543,6 +553,36 @@ export function startServer(options: ServerOptions): RunningServer {
       return
     }
 
+    if (frame.type === "completion.list" && socket.data.role === "web") {
+      if (checkRead(completionListRequestSchema, frame)) {
+        // The extension re-reads pi and answers with the list frame it writes.
+        hub.forward(frame.instanceId as string, { v: PROTOCOL_VERSION, type: "completion.list" })
+      }
+      return
+    }
+
+    if (
+      frame.type === "completion.list" &&
+      socket.data.role === "extension" &&
+      socket.data.instanceId
+    ) {
+      // The extension pushes its bounded lists; the server stamps and fans out.
+      if (checkRead(completionListEventSchema, frame)) {
+        hub.publishCompletion(socket.data.instanceId, frame as unknown as CompletionListEvent)
+      }
+      return
+    }
+
+    if (frame.type === "completion.query" && socket.data.role === "web") {
+      relayCompletionQuery(socket, frame)
+      return
+    }
+
+    if (frame.type === "completion.results" && socket.data.role === "extension" && socket.data.instanceId) {
+      relayCompletionResults(socket, frame)
+      return
+    }
+
     if (frame.type.startsWith("session.") && socket.data.role === "extension" && socket.data.instanceId) {
       // The extension projects; the server only relays what it is given, and only
       // for a frame this version defines. Unknown session types are ignored.
@@ -581,6 +621,54 @@ export function startServer(options: ServerOptions): RunningServer {
     }
 
     // Readers ignore frames they do not understand within a major version.
+  }
+
+  /**
+   * Hand a browser's `@` query to the machine that owns the session, with the
+   * id stripped off the extension hop. An instance this server does not hold is
+   * answered now, not waited on, through the shared `res.error` shape.
+   */
+  function relayCompletionQuery(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
+    if (!checkRead(completionQueryRequestSchema, frame)) return
+    const request = frame as unknown as CompletionQueryRequest
+
+    const relay: CompletionQueryRelay = {
+      v: PROTOCOL_VERSION,
+      type: "completion.query",
+      requestId: request.requestId,
+      prefix: request.prefix,
+    }
+    if (!hub.forward(request.instanceId, relay)) {
+      rejectVanishedInstance(socket, request.instanceId, request.requestId)
+      return
+    }
+
+    pending.set(pendingKey(request.instanceId, request.requestId), {
+      requester: socket,
+      instanceId: request.instanceId,
+    })
+  }
+
+  /** Hand the machine's file results back to the browser that asked, stamped with the instance. */
+  function relayCompletionResults(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
+    const instanceId = socket.data.instanceId
+    if (!instanceId) return
+    if (!checkRead(completionResultsEventSchema, frame)) return
+
+    const event = frame as unknown as CompletionResultsEvent
+    const key = pendingKey(instanceId, event.requestId)
+    const request = pending.get(key)
+    if (!request) return
+    pending.delete(key)
+
+    send(request.requester, {
+      v: PROTOCOL_VERSION,
+      type: "completion.results",
+      instanceId,
+      requestId: event.requestId,
+      items: event.items,
+      truncated: event.truncated,
+    })
   }
 
   /**

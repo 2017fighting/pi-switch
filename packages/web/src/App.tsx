@@ -4,6 +4,8 @@ import {
   encodeFrame,
   readFrame,
   type ClientFrame,
+  type CompletionList,
+  type CompletionResults,
   type HistoryBlobFrame,
   type HistoryBlobPart,
   type HistoryPageErrorFrame,
@@ -25,6 +27,15 @@ import { useEffect, useRef, useState } from "react"
 import type { ComposerNotice } from "./ComposerView"
 import { LifecycleSheet } from "./LifecycleView"
 import { abortRequest, commandErrorLabel, dispositionLabel, promptRequest, type ComposerAction } from "./composer"
+import {
+  applyCompletionList,
+  applyCompletionResults,
+  completionListRequest,
+  completionQueryRequest,
+  forgetCompletion,
+  type FileCompletion,
+  type InstanceCompletion,
+} from "./completion"
 import {
   cancelledNotice,
   commandSpec,
@@ -92,6 +103,10 @@ export function App() {
   const [sheet, setSheet] = useState<LifecycleSheetState>({ step: "closed" })
   /** What the tree says after an instance-ending command took the reader's instance away. */
   const [treeNotice, setTreeNotice] = useState<string | undefined>(undefined)
+  /** The bounded lists each instance pushed, dropped when it leaves. */
+  const [completions, setCompletions] = useState<Record<string, InstanceCompletion>>({})
+  /** The last `@` walk per instance, with the prefix it answered. */
+  const [fileCompletions, setFileCompletions] = useState<Record<string, FileCompletion>>({})
   const socketRef = useRef<WebSocket | undefined>(undefined)
   const requestCounter = useRef(0)
   const pageRequests = useRef(new Map<string, PageRequest>())
@@ -102,6 +117,7 @@ export function App() {
   const endingActions = useRef(new Map<string, LifecycleAction>())
   /** The instance the open sheet belongs to, so another instance's leave does not close it. */
   const sheetInstance = useRef<string | undefined>(undefined)
+  const completionQueries = useRef(new Map<string, { instanceId: string; prefix: string }>())
 
   const send = (frame: ClientFrame) => {
     const socket = socketRef.current
@@ -161,10 +177,20 @@ export function App() {
     send({ v: 1, type: "history.blob.get", requestId, instanceId, entryId, part })
   }
 
+  /** One `@` query for the selected instance: the machine walks its own cwd. */
+  const queryFiles = (instanceId: string, prefix: string) => {
+    const requestId = `file-${(requestCounter.current += 1)}`
+    completionQueries.current.set(requestId, { instanceId, prefix })
+    send(completionQueryRequest(instanceId, requestId, prefix))
+  }
+
   const select = (instanceId: string) => {
     setSelected(instanceId)
     // First paint comes from the server's ring; this never reaches the machine.
     send({ v: 1, type: "history.subscribe", instanceId })
+    // The lists are per instance (cwd, project packages, model), so switching
+    // asks the machine for the selected one's.
+    send(completionListRequest(instanceId))
     setTranscripts((current) => ({ ...current, [instanceId]: current[instanceId] ?? emptyTranscript }))
   }
 
@@ -286,6 +312,27 @@ export function App() {
         return
       }
 
+      if (frame.type === "completion.list") {
+        const list = frame as unknown as CompletionList
+        setCompletions((current) => ({
+          ...current,
+          [list.instanceId]: applyCompletionList(current[list.instanceId], list),
+        }))
+        return
+      }
+
+      if (frame.type === "completion.results") {
+        const results = frame as unknown as CompletionResults
+        const pending = completionQueries.current.get(results.requestId)
+        if (!pending) return
+        completionQueries.current.delete(results.requestId)
+        setFileCompletions((current) => ({
+          ...current,
+          [pending.instanceId]: applyCompletionResults(results, pending.prefix),
+        }))
+        return
+      }
+
       if (frame.type === "history.blob.get") {
         const pending = bodyRequests.current.get(String(frame.requestId))
         if (!pending) return
@@ -320,6 +367,11 @@ export function App() {
           setSheet({ step: "closed" })
         }
         setSelected((current) => (current === serverFrame.instanceId ? undefined : current))
+        setCompletions((current) => forgetCompletion(current, serverFrame.instanceId))
+        setFileCompletions((current) => forgetCompletion(current, serverFrame.instanceId))
+        for (const [requestId, pending] of completionQueries.current) {
+          if (pending.instanceId === serverFrame.instanceId) completionQueries.current.delete(requestId)
+        }
       }
     }
 
@@ -402,6 +454,11 @@ export function App() {
               onPrompt={sendPrompt}
               onAbort={abortRun}
               {...(notices[instance.instanceId] ? { composerNotice: notices[instance.instanceId] } : {})}
+              {...(completions[instance.instanceId] ? { completion: completions[instance.instanceId] } : {})}
+              {...(fileCompletions[instance.instanceId]
+                ? { fileCompletion: fileCompletions[instance.instanceId] }
+                : {})}
+              onQueryFiles={(prefix) => queryFiles(instance.instanceId, prefix)}
               onLoadOlder={() => loadOlder(instance.instanceId)}
               onFetchBody={(entryId, part) => fetchBody(instance.instanceId, entryId, part)}
               onCommand={(action) => openLifecycle(instance.instanceId, action)}

@@ -3,6 +3,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { PROTOCOL_VERSION, type SessionSummary } from "@piswitch/protocol"
 import { LIFECYCLE_COMMAND, createCommandContextRelay } from "./command-context"
 import { CommandBridge } from "./commands"
+import { CompletionBridge, supportedThinkingLevels } from "./completion"
 import { ExtensionConnection } from "./connection"
 import { configFile, loadOrCreateConfig, resolveToken } from "./config"
 import { HistoryBridge, committedEntryId, headEvent } from "./history"
@@ -69,6 +70,7 @@ export default function piSwitch(pi: ExtensionAPI) {
   let commands: CommandBridge | undefined
   let history: HistoryBridge | undefined
   let lifecycle: LifecycleBridge | undefined
+  let completion: CompletionBridge | undefined
   /** The live context of the bound session: where `history.page` reads from. */
   let sessionContext: ExtensionContext | undefined
 
@@ -90,6 +92,7 @@ export default function piSwitch(pi: ExtensionAPI) {
     commands = undefined
     history = undefined
     lifecycle = undefined
+    completion = undefined
   }
 
   const announceName = (ctx: ExtensionContext, name: string | undefined) => {
@@ -162,8 +165,14 @@ export default function piSwitch(pi: ExtensionAPI) {
         void lifecycle?.handleFrame(frame)
       },
       onLog: note,
-      onOpen: () => announceHead(ctx),
-      onRequest: (frame) => history?.handle(frame),
+      onOpen: () => {
+        announceHead(ctx)
+        completion?.push()
+      },
+      onRequest: (frame) => {
+        if (completion?.handle(frame)) return
+        history?.handle(frame)
+      },
     })
     try {
       established.start()
@@ -213,10 +222,37 @@ export default function piSwitch(pi: ExtensionAPI) {
       },
       send: (frame) => established.sendFrame(frame),
     })
+    completion = new CompletionBridge({
+      source: {
+        commands: () =>
+          pi.getCommands().map((command) => ({
+            name: command.name,
+            kind: command.source,
+            description: command.description ?? "",
+            available: true,
+          })),
+        models: () =>
+          ctx.modelRegistry.getAvailable().map((model) => ({
+            provider: model.provider,
+            id: model.id,
+            name: model.name,
+          })),
+        thinkingLevels: () => supportedThinkingLevels(ctx.model),
+        cwd: () => sessionContext?.cwd ?? ctx.cwd,
+      },
+      send: (frame) => established.sendFrame(frame),
+    })
   })
 
   pi.on("session_info_changed", (event, ctx) => {
     announceName(ctx, event.name)
+  })
+
+  // pi re-discovers extensions, templates and skills on startup and on
+  // `/reload`; the same reload re-reads settings, so the bounded lists are
+  // rebuilt and pushed again rather than cached on the server.
+  pi.on("resources_discover", () => {
+    completion?.push()
   })
 
   pi.on("session_shutdown", () => {
