@@ -1059,6 +1059,8 @@ html {
   background: var(--bg-surface);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+}
+
 /* An open plugin question. It sits under the pane, never over it: the reader
    may answer it or ignore it, and it closes only when the plugin says so. */
 .interactions {
@@ -1190,9 +1192,145 @@ html {
   opacity: 0.65;
 }
 
-/* The questionnaire card (#22): one question, single-select options, a
-   free-text answer. Full parity — tabs, multi-select, previews, notes and the
-   review step — is #23, so this block stays deliberately small. */
+/* The questionnaire card (#23): a tab per question and a review step, single
+   and multi-select choices with the free-text row and a note on every question,
+   and the checked option's preview beside them — side by side when the pane is
+   wide, stacked and scrolling when it is not. */
+.questionnaire-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.questionnaire-tab {
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.questionnaire-tab[aria-selected="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.questionnaire-tab[data-answered="true"] {
+  color: var(--text-primary);
+}
+
+.questionnaire-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.questionnaire-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.questionnaire-body {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.questionnaire-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+/* Wide enough for both columns: the choices and the preview sit side by side.
+   Narrower than that they stack, each scrolling inside the card. */
+@media (min-width: 720px) {
+  .questionnaire-body-preview {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.questionnaire-preview-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+/* A preview is whatever the plugin wrote, in one enormous line if it likes:
+   it wraps and scrolls rather than pushing the card open. */
+.questionnaire-preview {
+  max-height: 14rem;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.questionnaire-review {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.questionnaire-review-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.questionnaire-review-header {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.questionnaire-review-answer {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.questionnaire-review-answer[data-answered="false"] {
+  color: var(--text-muted);
+}
+
+.questionnaire-review-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.questionnaire-review-warning {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+
 .questionnaire-options {
   display: flex;
   flex-direction: column;
