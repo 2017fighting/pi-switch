@@ -5,6 +5,7 @@ import {
   projectEntry,
   projectMessage,
   projectCompaction,
+  projectOrigins,
   projectQueue,
   projectToolEnd,
   projectToolStart,
@@ -306,6 +307,35 @@ describe("session entries become records", () => {
     ]) {
       expect(projectEntry(entry)).toBeUndefined()
     }
+  })
+
+  test("an origin marker names the entry the web sent, and is never a record itself", () => {
+    const branch = [
+      { type: "message", id: "u0", parentId: null, message: { role: "user", content: "from the web" } },
+      {
+        type: "custom",
+        id: "o0",
+        parentId: "u0",
+        customType: "piswitch:origin",
+        data: { requestId: "r1", origin: "web", entryId: "u0" },
+      },
+      { type: "message", id: "u1", parentId: "o0", message: { role: "user", content: "typed here" } },
+    ]
+    const origins = projectOrigins(branch)
+
+    expect(projectEntry(branch[0], origins)?.origin).toBe("web")
+    expect(projectEntry(branch[2], origins)?.origin).toBeUndefined()
+    expect(projectEntry(branch[1], origins)).toBeUndefined()
+  })
+
+  test("a marker with no entry it can name contributes nothing", () => {
+    const origins = projectOrigins([
+      { type: "custom", id: "o0", parentId: null, customType: "piswitch:origin", data: undefined },
+      { type: "custom", id: "o1", parentId: null, customType: "piswitch:origin", data: { origin: "web" } },
+      { type: "custom", id: "o2", parentId: null, customType: "italics", data: { entryId: "u0", origin: "web" } },
+      { type: "custom", id: "o3", parentId: null, customType: "piswitch:origin", data: { entryId: "u0" } },
+    ])
+    expect(origins.size).toBe(0)
   })
 })
 

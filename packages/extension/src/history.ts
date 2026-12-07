@@ -9,10 +9,18 @@ import {
   type HistoryPageReply,
   type HistoryPageRequest,
   type HistoryReply,
+  type RecordOrigin,
   type SessionEvent,
   type TranscriptRecord,
 } from "@piswitch/protocol"
-import { projectEntry, toolResultText, type MessageBlock, type MessageLike, type SessionEntryLike } from "./project"
+import {
+  projectEntry,
+  projectOrigins,
+  toolResultText,
+  type MessageBlock,
+  type MessageLike,
+  type SessionEntryLike,
+} from "./project"
 
 export type { SessionEntryLike }
 
@@ -84,7 +92,11 @@ function utf8Length(value: string): number {
  * answers `unknown_cursor` rather than pretending the caller asked for the
  * newest page.
  */
-function pickPage(branch: SessionEntryLike[], request: HistoryPageRequest): PagePick | undefined {
+function pickPage(
+  branch: SessionEntryLike[],
+  request: HistoryPageRequest,
+  origins: ReadonlyMap<string, RecordOrigin>,
+): PagePick | undefined {
   const cursor = request.beforeEntryId ?? request.afterEntryId
   const backward = request.beforeEntryId !== undefined || request.afterEntryId === undefined
   const start = cursor === undefined ? branch.length : branch.findIndex((entry) => entry.id === cursor)
@@ -100,7 +112,7 @@ function pickPage(branch: SessionEntryLike[], request: HistoryPageRequest): Page
   for (const index of order) {
     if (records.length >= request.limit) break
 
-    const record = projectEntry(branch[index])
+    const record = projectEntry(branch[index], origins)
     if (!record) continue
 
     const size = utf8Length(JSON.stringify(record))
@@ -121,7 +133,7 @@ function pickPage(branch: SessionEntryLike[], request: HistoryPageRequest): Page
 
   return {
     records,
-    hasOlder: oldest > 0 && branch.slice(0, oldest).some((entry) => projectEntry(entry) !== undefined),
+    hasOlder: oldest > 0 && branch.slice(0, oldest).some((entry) => projectEntry(entry, origins) !== undefined),
     truncatedByBytes,
   }
 }
@@ -189,7 +201,8 @@ export class HistoryBridge {
     const session = this.#read()
     if (!session) return
 
-    const pick = pickPage(session.getBranch(), request)
+    const branch = session.getBranch()
+    const pick = pickPage(branch, request, projectOrigins(branch))
     if (!pick) {
       this.#send({
         v: PROTOCOL_VERSION,
