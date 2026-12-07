@@ -1,5 +1,7 @@
 # PiSwitch
 
+> **Status (2026-12-07): decided, not yet built.** The architecture below was superseded during wayfinding; the decisions of record are the [PiSwitch map](https://github.com/2017fighting/pi-switch/issues/1) and its nine linked tickets. Read the map's hand-off comment before this brief. What changed: server is **TypeScript on Bun** (not Rust) so `packages/protocol` is shared end to end; web client is a **Vite React SPA** (not Expo; iOS/Android later); there is **no `$` skill trigger** in pi's TUI (dropped); **no permission approvals** in pi-switch — plugins ask through the SDK; identity is a **machine → cwd → instance** tree; Cloudflare is **out of scope**. Vocabulary: `GLOSSARY.md`.
+
 ## 描述
 
 Switch Devices. Keep Running.
