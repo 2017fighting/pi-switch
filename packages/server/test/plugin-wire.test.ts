@@ -208,6 +208,43 @@ describe("server wire: the opaque plugin relay", () => {
   })
 })
 
+describe("server wire: an instance says whether it holds a question", () => {
+  withServer("the tree entry flips when the first question opens and the last one closes", async (ctx) => {
+    const browser = await ctx.browser()
+    const extension = await ctx.extension()
+
+    const joined = await browser.waitFor("instance.joined")
+    expect(joined).toMatchObject({ instance: { hasPendingInteraction: false } })
+
+    extension.send({ v: 1, type: "plugin.interaction.request", payload: openRequest })
+    expect(await browser.waitFor("instance.updated")).toMatchObject({
+      instance: { instanceId: "instance-1", hasPendingInteraction: true },
+    })
+
+    // A second question changes nothing the tree draws, so it is not repainted.
+    extension.send({ v: 1, type: "plugin.interaction.request", payload: askedWhileAway })
+    await browser.waitFor("plugin.interaction.request")
+    await browser.waitFor("plugin.interaction.request")
+
+    extension.send({
+      v: 1,
+      type: "plugin.interaction.closed",
+      payload: { interactionId: "interaction-1", resolution: "answered", source: "local" },
+    })
+    await Bun.sleep(25)
+    expect(browser.messages.some((message) => message.type === "instance.updated")).toBe(false)
+
+    extension.send({
+      v: 1,
+      type: "plugin.interaction.closed",
+      payload: { interactionId: "interaction-2", resolution: "answered", source: "local" },
+    })
+    expect(await browser.waitFor("instance.updated")).toMatchObject({
+      instance: { hasPendingInteraction: false },
+    })
+  })
+})
+
 describe("server wire: the open set survives a reconnect", () => {
   withServer("a question opened while the socket was down is handed to the browser on reattach", async (ctx) => {
     const browser = await ctx.browser()
