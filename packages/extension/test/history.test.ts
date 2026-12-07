@@ -202,6 +202,43 @@ describe("paging the active branch", () => {
     expect(reply.records.map((record) => record.entryId)).toEqual(["u0"])
   })
 
+  test("a user entry the web sent is drawn as sent from the web, on a page read back from disk", () => {
+    const entries = [
+      messageEntry("u0", null, { role: "user", content: "typed here", timestamp: 1 }),
+      messageEntry("a0", "u0", { role: "assistant", content: [{ type: "text", text: "ok" }], timestamp: 2 }),
+      messageEntry("u1", "a0", { role: "user", content: "sent from the phone", timestamp: 3 }),
+      { type: "custom", id: "o1", parentId: "u1", timestamp: at, customType: "piswitch:origin", data: { requestId: "r1", origin: "web", entryId: "u1" } },
+    ]
+    const { bridge, replies } = bridgeFor(scriptedSession(entries))
+    bridge.handle(pageRequest())
+
+    const reply = replies[0]
+    if (reply.type !== "history.page" || !("records" in reply)) throw new Error("expected a page")
+    expect(reply.records.map((record) => [record.entryId, record.origin])).toEqual([
+      ["u0", undefined],
+      ["a0", undefined],
+      ["u1", "web"],
+    ])
+  })
+
+  test("a page window that stops before the marker still knows which records the web sent", () => {
+    const entries = [
+      messageEntry("u0", null, { role: "user", content: "sent from the phone", timestamp: 1 }),
+      messageEntry("a0", "u0", { role: "assistant", content: [{ type: "text", text: "ok" }], timestamp: 2 }),
+      // The marker is written after the user entry, so it sits past the page above.
+      { type: "custom", id: "o0", parentId: "a0", timestamp: at, customType: "piswitch:origin", data: { requestId: "r1", origin: "web", entryId: "u0" } },
+    ]
+    const { bridge, replies } = bridgeFor(scriptedSession(entries))
+    bridge.handle(pageRequest({ beforeEntryId: "o0" }))
+
+    const reply = replies[0]
+    if (reply.type !== "history.page" || !("records" in reply)) throw new Error("expected a page")
+    expect(reply.records.map((record) => [record.entryId, record.origin])).toEqual([
+      ["u0", "web"],
+      ["a0", undefined],
+    ])
+  })
+
   test("a request for some other family is not answered", () => {
     const { bridge, replies } = bridgeFor(scriptedSession(conversation(1)))
     expect(bridge.handle({ v: 1, type: "session.run", phase: "start" })).toBe(false)

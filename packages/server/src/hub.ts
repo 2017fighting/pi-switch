@@ -70,8 +70,16 @@ export interface Hub {
    * socket, and goes stale on the timer it already had, then gone.
    */
   drop(instanceId: string, client: HubClient): void
-  /** A heartbeat arrived on the instance's socket. */
+  /**
+   * A heartbeat arrived on the instance's socket.
+   */
   touch(instanceId: string): void
+  /**
+   * The machine's own name changed in the file every pi on it reads. Every
+   * instance the machine hosts is renamed and repainted; false when this
+   * instance is no longer known.
+   */
+  renameMachine(instanceId: string, machine: Machine): boolean
   rename(instanceId: string, name: string): boolean
   /**
    * The answer to the cursor request the hub wrote after a reattach. False when
@@ -606,6 +614,31 @@ export function createHub(options: HubOptions = {}): Hub {
     return true
   }
 
+  /**
+   * The machine's heading is drawn from every instance it hosts, so a machine
+   * rename is one repaint per instance, each carrying the new machine: the web
+   * reducer replaces the instance and the heading with it.
+   */
+  function renameMachine(instanceId: string, machine: Machine) {
+    if (!instances.get(instanceId)) return false
+
+    for (const instance of instances.values()) {
+      if (instance.machine.id !== machine.id) continue
+      instance.machine = machine
+      instance.seq = nextSeq()
+      const frame: InstanceUpdated = {
+        v: 1,
+        type: "instance.updated",
+        seq: instance.seq,
+        instance: view(instance),
+        machine,
+      }
+      broadcast(frame)
+    }
+
+    return true
+  }
+
   function publish(instanceId: string, event: SessionEvent) {
     const instance = instances.get(instanceId)
     if (!instance) return false
@@ -844,6 +877,7 @@ export function createHub(options: HubOptions = {}): Hub {
     drop,
     touch,
     rename,
+    renameMachine,
     reconcile,
     reconcilePending,
     watch,

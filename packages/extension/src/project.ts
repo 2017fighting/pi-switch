@@ -1,4 +1,4 @@
-import { capText, type RecordBlock, type RecordOrigin, type TranscriptRecord } from "@piswitch/protocol"
+import { ORIGIN_MARKER_TYPE, capText, type RecordBlock, type RecordOrigin, type TranscriptRecord } from "@piswitch/protocol"
 
 /**
  * The projection from pi's own events to the one renderable record shape. Pure
@@ -261,6 +261,32 @@ export interface SessionEntryLike {
   summary?: string
   firstKeptEntryId?: string
   tokensBefore?: number
+  /** pi's own `custom` entries carry a kind and a body; the origin marker is one. */
+  customType?: string
+  data?: unknown
+}
+
+/**
+ * Which entries the web sent, read back out of the session file: the origin
+ * markers on the branch, keyed by the entry each one names.
+ *
+ * The marker is written after the user entry exists, which is why it names it
+ * and why a page projected later has to consult the whole branch: the marker
+ * for a record can sit after the page window that holds the record.
+ */
+export function projectOrigins(branch: readonly SessionEntryLike[]): Map<string, RecordOrigin> {
+  const origins = new Map<string, RecordOrigin>()
+
+  for (const entry of branch) {
+    if (entry.type !== "custom" || entry.customType !== ORIGIN_MARKER_TYPE) continue
+    const marker = entry.data
+    if (typeof marker !== "object" || marker === null) continue
+    const { entryId, origin } = marker as { entryId?: unknown; origin?: unknown }
+    if (typeof entryId !== "string" || origin !== "web") continue
+    origins.set(entryId, origin)
+  }
+
+  return origins
 }
 
 /**
@@ -271,12 +297,21 @@ export interface SessionEntryLike {
  *
  * Unlike a live append, a paged entry carries its id from the start, so the
  * browser can page from it and fetch the bodies the projection caps.
+ *
+ * `origins` is what `projectOrigins` read off the branch: a user entry the web
+ * sent is drawn as sent from the web, not as one typed at the terminal.
  */
-export function projectEntry(entry: SessionEntryLike): TranscriptRecord | undefined {
+export function projectEntry(
+  entry: SessionEntryLike,
+  origins?: ReadonlyMap<string, RecordOrigin>,
+): TranscriptRecord | undefined {
   const at = entry.timestamp ? Date.parse(entry.timestamp) : Date.now()
+  const origin = origins?.get(entry.id)
 
   if (entry.type === "message") {
-    return entry.message ? projectMessage(entry.message, at, { entryId: entry.id }) : undefined
+    return entry.message
+      ? projectMessage(entry.message, at, { entryId: entry.id, ...(origin ? { origin } : {}) })
+      : undefined
   }
 
   if (entry.type === "custom_message") {

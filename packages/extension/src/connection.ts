@@ -10,6 +10,7 @@ import {
   type HelloExtension,
   type HistoryReply,
   type InstanceUpdateRequest,
+  type Machine,
   type SessionEvent,
 } from "@piswitch/protocol"
 
@@ -55,6 +56,12 @@ export interface ExtensionConnectionOptions {
    * `plugin.listPending`). Answer it with `reply` or `sendFrame`.
    */
   onRequest?: (frame: Envelope) => void
+  /**
+   * One heartbeat tick, before the heartbeat itself is written. The extension
+   * uses it to re-read the machine file every instance on the machine shares, so
+   * a name another pi wrote reaches this one within a heartbeat.
+   */
+  onHeartbeat?: () => void
   /** The hello is on the wire, so the first frames may follow it. */
   onOpen?: () => void
   /** Pause the outbox while the client socket has more than this queued. */
@@ -136,7 +143,9 @@ export class ExtensionConnection {
       const heartbeat: Heartbeat = { v: PROTOCOL_VERSION, type: "heartbeat" }
       const interval = this.#options.heartbeatMs ?? HEARTBEAT_INTERVAL_MS
       this.#heartbeat = setInterval(() => {
-        if (socket.readyState === WebSocket.OPEN) socket.send(encodeFrame(heartbeat))
+        if (socket.readyState !== WebSocket.OPEN) return
+        this.#options.onHeartbeat?.()
+        socket.send(encodeFrame(heartbeat))
       }, interval)
 
       this.#options.onOpen?.()
@@ -221,6 +230,22 @@ export class ExtensionConnection {
       v: PROTOCOL_VERSION,
       type: "instance.updated",
       name,
+    }
+    this.#sendChunked(frame)
+  }
+
+  /**
+   * The machine's name changed in the file every pi on it reads. The server
+   * renames every instance the machine hosts — this one included — so the other
+   * sessions on the machine do not wait for their own heartbeat to catch up.
+   */
+  renameMachine(machine: Machine): void {
+    if (!this.#socket || this.#socket.readyState !== WebSocket.OPEN) return
+    const frame: InstanceUpdateRequest = {
+      v: PROTOCOL_VERSION,
+      type: "instance.updated",
+      name: this.#options.hello.name,
+      machine,
     }
     this.#sendChunked(frame)
   }

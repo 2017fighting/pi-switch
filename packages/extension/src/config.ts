@@ -82,3 +82,39 @@ export function resolveToken(config: PiSwitchConfig, env: Environment = process.
   const fromFile = config.token.trim()
   return fromFile.length > 0 ? fromFile : undefined
 }
+
+/**
+ * The machine as the file now says it, for the heartbeat that keeps other pi
+ * processes on this machine in step. Undefined when the file cannot be read or
+ * no longer validates: a half-written or deleted file must not blank the name
+ * every instance is already announced under.
+ */
+export async function readMachine(directory = configDirectory()): Promise<Machine | undefined> {
+  try {
+    return normalizeConfig(JSON.parse(await readFile(configFile(directory), "utf8"))).machine
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Rewrite `machine.name`, keeping everything else in the file as it was. This is
+ * the one write the extension does after first run, and it is why the machine
+ * name is shared: every pi on this machine reads the same file.
+ *
+ * Returns the machine the file now holds, so the caller can announce it now
+ * instead of waiting for the next heartbeat.
+ */
+export async function writeMachineName(name: string, directory = configDirectory()): Promise<Machine> {
+  const trimmed = name.trim()
+  if (!trimmed) throw new Error("a machine name cannot be blank")
+
+  // Load first, so a first run creates the file this writes to.
+  const config = await loadOrCreateConfig(directory)
+  const path = configFile(directory)
+  const raw = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>
+  const machine = { ...(raw.machine as Record<string, unknown>), name: trimmed }
+
+  await writeFile(path, `${JSON.stringify({ ...raw, machine }, null, 2)}\n`, { mode: 0o600 })
+  return { ...config.machine, name: trimmed }
+}
