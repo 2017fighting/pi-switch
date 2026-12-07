@@ -1142,6 +1142,151 @@ export function readFrame(raw: string | Uint8Array): FrameRead {
   return { ok: true, frame: frame as Envelope }
 }
 
+/**
+ * Transport hardening: a serialised frame above this many bytes is split into
+ * `chunk.start` / `chunk.part` frames before it crosses either hop, and put back
+ * together before the reader parses it. The threshold is a property of the
+ * transport, not of a family, so a history page, a snapshot and an opaque
+ * plugin payload are treated alike.
+ */
+export const CHUNK_FRAME_THRESHOLD_BYTES = 262_144
+
+/** The most UTF-8 bytes one `chunk.part.data` string carries. */
+export const CHUNK_PART_MAX_BYTES = 65_536
+
+export const chunkStartSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("chunk.start"),
+    chunkId: Type.String(),
+    total: Type.Integer({ minimum: 1 }),
+  },
+  { additionalProperties: false },
+)
+
+export const chunkPartSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("chunk.part"),
+    chunkId: Type.String(),
+    index: Type.Integer({ minimum: 0 }),
+    data: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
+export type ChunkStart = Static<typeof chunkStartSchema>
+export type ChunkPart = Static<typeof chunkPartSchema>
+export type ChunkFrame = ChunkStart | ChunkPart
+
+export function isChunkFrame(frame: Envelope): boolean {
+  return frame.type === "chunk.start" || frame.type === "chunk.part"
+}
+
+function utf8Length(char: string): number {
+  const code = char.codePointAt(0) ?? 0
+  if (code < 0x80) return 1
+  if (code < 0x800) return 2
+  if (code < 0x10000) return 3
+  return 4
+}
+
+/** Split text on code-point boundaries so no part exceeds `maxBytes` of UTF-8. */
+function splitTextByBytes(text: string, maxBytes: number): string[] {
+  const parts: string[] = []
+  let current = ""
+  let currentBytes = 0
+
+  for (const char of text) {
+    const size = utf8Length(char)
+    if (currentBytes + size > maxBytes) {
+      parts.push(current)
+      current = ""
+      currentBytes = 0
+    }
+    current += char
+    currentBytes += size
+  }
+  if (current.length > 0) parts.push(current)
+  return parts
+}
+
+/**
+ * Challenge one serialised frame: return just that frame when it fits in one
+ * message, otherwise its `chunk.start` and parts. The same function runs on
+ * both hops, so either end can read what the other wrote.
+ */
+export function chunkEncodedFrame(encoded: string, chunkId: string = crypto.randomUUID()): string[] {
+  if (new TextEncoder().encode(encoded).length <= CHUNK_FRAME_THRESHOLD_BYTES) return [encoded]
+
+  const parts = splitTextByBytes(encoded, CHUNK_PART_MAX_BYTES)
+  const frames: ChunkFrame[] = [
+    { v: PROTOCOL_VERSION, type: "chunk.start", chunkId, total: parts.length },
+    ...parts.map((data, index) => ({
+      v: PROTOCOL_VERSION,
+      type: "chunk.part" as const,
+      chunkId,
+      index,
+      data,
+    })),
+  ]
+  return frames.map((frame) => JSON.stringify(frame))
+}
+
+/** The wire frames for one logically-serialised frame. */
+export function encodeChunked(frame: unknown): string[] {
+  return chunkEncodedFrame(JSON.stringify(frame))
+}
+
+interface PendingChunk {
+  total: number
+  parts: Map<number, string>
+}
+
+/**
+ * Puts `chunk.*` frames back together before the reader parses them. Non-chunk
+ * frames pass straight through, so callers use one path for every message.
+ */
+export class ChunkAssembler {
+  readonly #pending = new Map<string, PendingChunk>()
+
+  /** Null means a chunk is still missing; otherwise this is the completed frame. */
+  accept(frame: Envelope): FrameRead | null {
+    if (!isChunkFrame(frame)) return { ok: true, frame }
+
+    if (frame.type === "chunk.start") {
+      if (!checkRead(chunkStartSchema, frame)) return { ok: false, code: "invalid_envelope" }
+      const start = frame as ChunkStart
+      this.#pending.set(start.chunkId, { total: start.total, parts: new Map() })
+      return null
+    }
+
+    if (!checkRead(chunkPartSchema, frame)) return { ok: false, code: "invalid_envelope" }
+    const part = frame as ChunkPart
+    const pending = this.#pending.get(part.chunkId)
+    if (!pending || part.index >= pending.total) return { ok: false, code: "invalid_envelope" }
+
+    pending.parts.set(part.index, part.data)
+    if (pending.parts.size < pending.total) return null
+
+    this.#pending.delete(part.chunkId)
+    const encoded = Array.from({ length: pending.total }, (_, index) => pending.parts.get(index)).join("")
+    return readFrame(encoded)
+  }
+
+  /** Drop partial messages, for instance when the peer that was writing them closes. */
+  clear(): void {
+    this.#pending.clear()
+  }
+}
+
+/** Read one incoming message, reassembling chunks first. Null while one is incomplete. */
+export function readIncoming(raw: string | Uint8Array, assembler: ChunkAssembler): FrameRead | null {
+  const read = readFrame(raw)
+  if (!read.ok) return read
+  return assembler.accept(read.frame)
+}
+
 /** A protocol range is compatible when it contains this package's v1. */
 export function protocolSupportsVersion(range: ProtocolRange): boolean {
   return range.min <= PROTOCOL_VERSION && range.max >= PROTOCOL_VERSION

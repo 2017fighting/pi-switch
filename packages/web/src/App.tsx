@@ -1,8 +1,9 @@
 import {
+  ChunkAssembler,
   HISTORY_PAGE_LIMIT,
   HISTORY_PAGE_MAX_BYTES,
   encodeFrame,
-  readFrame,
+  readIncoming,
   type ClientFrame,
   type CompletionList,
   type CompletionResults,
@@ -78,12 +79,14 @@ export function App() {
   const [transcripts, setTranscripts] = useState<Record<string, TranscriptState>>({})
   const [selected, setSelected] = useState<string | undefined>(undefined)
   const [connection, setConnection] = useState<ConnectionState>("connecting")
+  const [connectionEpoch, setConnectionEpoch] = useState(0)
   const [notices, setNotices] = useState<Record<string, ComposerNotice>>({})
   /** The bounded lists each instance pushed, dropped when it leaves. */
   const [completions, setCompletions] = useState<Record<string, InstanceCompletion>>({})
   /** The last `@` walk per instance, with the prefix it answered. */
   const [fileCompletions, setFileCompletions] = useState<Record<string, FileCompletion>>({})
   const socketRef = useRef<WebSocket | undefined>(undefined)
+  const selectedRef = useRef<string | undefined>(undefined)
   const requestCounter = useRef(0)
   const pageRequests = useRef(new Map<string, PageRequest>())
   const bodyRequests = useRef(new Map<string, BodyRequest>())
@@ -165,11 +168,19 @@ export function App() {
   }
 
   useEffect(() => {
+    selectedRef.current = selected
+  }, [selected])
+
+  useEffect(() => {
+    let disposed = false
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+    const assembler = new ChunkAssembler()
     const socket = new WebSocket(socketUrl())
     socketRef.current = socket
 
     socket.onopen = () => {
       setConnection("open")
+      assembler.clear()
       socket.send(
         encodeFrame({
           v: 1,
@@ -178,12 +189,20 @@ export function App() {
           protocol: { min: 1, max: 1 },
         }),
       )
+
+      // A subscriber the server dropped for being too slow comes back to a
+      // fresh snapshot rather than trying to resume mid-stream (#18).
+      const instanceId = selectedRef.current
+      if (instanceId) {
+        socket.send(encodeFrame({ v: 1, type: "history.subscribe", instanceId }))
+        socket.send(encodeFrame(completionListRequest(instanceId)))
+      }
     }
 
     socket.onmessage = (event) => {
       if (typeof event.data !== "string") return
-      const read = readFrame(event.data)
-      if (!read.ok) return
+      const read = readIncoming(event.data, assembler)
+      if (read === null || !read.ok) return
       const frame = read.frame
 
       if (isResponseFrame(read.frame.type)) {
@@ -285,13 +304,20 @@ export function App() {
 
     socket.onclose = () => {
       setConnection("closed")
+      if (!disposed) {
+        reconnectTimer = setTimeout(() => {
+          if (!disposed) setConnectionEpoch((epoch) => epoch + 1)
+        }, 500)
+      }
     }
 
     return () => {
+      disposed = true
+      if (reconnectTimer) clearTimeout(reconnectTimer)
       socketRef.current = undefined
       socket.close()
     }
-  }, [])
+  }, [connectionEpoch])
 
   const count = instanceCount(tree)
   const instance: InstanceView | undefined = selected ? findInstance(tree, selected) : undefined

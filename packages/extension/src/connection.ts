@@ -1,7 +1,9 @@
 import {
+  ChunkAssembler,
   PROTOCOL_VERSION,
+  encodeChunked,
   encodeFrame,
-  readFrame,
+  readIncoming,
   type Envelope,
   type ExtensionFrame,
   type Heartbeat,
@@ -15,6 +17,9 @@ export const HEARTBEAT_INTERVAL_MS = 10_000
 
 /** How long a cut socket waits before dialling again, inside the 30 s stale window. */
 export const RECONNECT_DELAY_MS = 1_000
+
+/** Stop sending from the outbox above this much queued on the client socket. */
+export const EXTENSION_SEND_HIGH_WATER_BYTES = 4 * 1024 * 1024
 
 /**
  * Codes the server uses to refuse a socket it will refuse again: a bad hello or
@@ -45,10 +50,15 @@ export interface ExtensionConnectionOptions {
   onRequest?: (frame: Envelope) => void
   /** The hello is on the wire, so the first frames may follow it. */
   onOpen?: () => void
+  /** Pause the outbox while the client socket has more than this queued. */
+  sendHighWaterBytes?: number
 }
 
 interface WebSocketWithHeaders {
-  new (url: string, options: { headers: Record<string, string> }): WebSocket
+  new (
+    url: string,
+    options: { headers: Record<string, string>; perMessageDeflate?: boolean },
+  ): WebSocket
 }
 
 /** Turn the configured server base URL into the token-protected extension hop. */
@@ -63,11 +73,17 @@ export function extensionSocketUrl(server: string): string {
  * not re-read it from later frames. A cut socket is dialled again with the same
  * id, which the server sees as the reattach it is: the instance is held stale in
  * the meantime and the delta after the last entry it holds is requested.
+ *
+ * Frames over the transport threshold are chunked, and a backed-up client
+ * socket pauses the outbox instead of growing it without bound.
  */
 export class ExtensionConnection {
   readonly #options: ExtensionConnectionOptions
+  readonly #assembler = new ChunkAssembler()
   #socket: WebSocket | undefined
   #heartbeat: ReturnType<typeof setInterval> | undefined
+  #outbox: string[] = []
+  #flushTimer: ReturnType<typeof setTimeout> | undefined
   #reconnect: ReturnType<typeof setTimeout> | undefined
   /** Set once nobody wants a socket on this instance again. */
   #closed = false
@@ -87,6 +103,7 @@ export class ExtensionConnection {
     try {
       socket = new SocketConstructor(extensionSocketUrl(this.#options.server), {
         headers: { Authorization: `Bearer ${this.#options.token}` },
+        perMessageDeflate: true,
       })
     } catch (error) {
       this.#log(
@@ -99,6 +116,7 @@ export class ExtensionConnection {
 
     socket.onopen = () => {
       if (this.#socket !== socket) return
+      this.#assembler.clear()
       const hello: HelloExtension = {
         v: PROTOCOL_VERSION,
         type: "hello",
@@ -119,7 +137,8 @@ export class ExtensionConnection {
 
     socket.onmessage = (event) => {
       if (typeof event.data !== "string") return
-      const read = readFrame(event.data)
+      const read = readIncoming(event.data, this.#assembler)
+      if (read === null) return
       if (!read.ok) {
         this.#log(`unreadable frame from ${this.#options.server}: ${read.code}`)
         return
@@ -150,6 +169,7 @@ export class ExtensionConnection {
       if (this.#socket !== socket) return
       this.#socket = undefined
       this.#stopHeartbeat()
+      this.#stopFlush()
       if (this.#closed) return
 
       if (isFatalClose(event.code)) {
@@ -181,7 +201,7 @@ export class ExtensionConnection {
       type: "instance.updated",
       name,
     }
-    this.#socket.send(encodeFrame(frame))
+    this.#sendChunked(frame)
   }
 
   /**
@@ -194,8 +214,7 @@ export class ExtensionConnection {
 
   /** An extension-written frame outside the projected session family, such as a response. */
   sendFrame(frame: ExtensionFrame): void {
-    if (!this.#socket || this.#socket.readyState !== WebSocket.OPEN) return
-    this.#socket.send(encodeFrame(frame))
+    this.#sendChunked(frame)
   }
 
   /** The answer to a relayed history request; the server stamps the instance id. */
@@ -207,11 +226,62 @@ export class ExtensionConnection {
   close(reason = "session_shutdown"): void {
     this.#closed = true
     this.#stopHeartbeat()
+    this.#stopFlush()
     if (this.#reconnect) clearTimeout(this.#reconnect)
     this.#reconnect = undefined
     const socket = this.#socket
     this.#socket = undefined
     if (socket && socket.readyState <= WebSocket.OPEN) socket.close(1000, reason)
+  }
+
+  /**
+   * Send one logical frame: split above the transport threshold, and stop
+   * writing when the client's own queue is high so a big history answer does
+   * not grow without bound. Bun's client has no `drain` event, so the outbox
+   * retries on a short timer while the socket is still backed up.
+   */
+  #sendChunked(frame: ExtensionFrame): void {
+    const socket = this.#socket
+    if (!socket || socket.readyState !== WebSocket.OPEN) return
+    this.#outbox.push(...encodeChunked(frame))
+    this.#flush()
+  }
+
+  #flush(): void {
+    const socket = this.#socket
+    if (!socket || socket.readyState !== WebSocket.OPEN) return
+
+    const highWater = this.#options.sendHighWaterBytes ?? EXTENSION_SEND_HIGH_WATER_BYTES
+    while (this.#outbox.length > 0) {
+      if (socket.bufferedAmount > highWater) {
+        this.#scheduleFlush()
+        return
+      }
+      const piece = this.#outbox[0]!
+      this.#outbox.shift()
+      try {
+        const writer = socket as unknown as { send(data: string, compress?: boolean): void }
+        writer.send(piece, true)
+      } catch {
+        this.#outbox.unshift(piece)
+        this.#scheduleFlush()
+        return
+      }
+    }
+  }
+
+  #scheduleFlush(): void {
+    if (this.#flushTimer) return
+    this.#flushTimer = setTimeout(() => {
+      this.#flushTimer = undefined
+      this.#flush()
+    }, 10)
+  }
+
+  #stopFlush(): void {
+    if (this.#flushTimer) clearTimeout(this.#flushTimer)
+    this.#flushTimer = undefined
+    this.#outbox.length = 0
   }
 
   #stopHeartbeat(): void {

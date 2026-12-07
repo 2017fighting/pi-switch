@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import type { Envelope } from "@piswitch/protocol"
+import { ChunkAssembler, readIncoming } from "@piswitch/protocol"
 import { startServer, type RunningServer } from "@piswitch/server"
 import { openPeer, type Peer } from "../../server/test/helpers"
 import { ExtensionConnection } from "../src/connection"
@@ -100,8 +101,12 @@ async function wire(session: SessionReader): Promise<{ ask: (frame: Envelope) =>
 
   browser = await openPeer(`ws://127.0.0.1:${server.port}/`, { Origin: server.origin })
   const received: Envelope[] = []
+  const assembler = new ChunkAssembler()
   browser.socket.addEventListener("message", (event: MessageEvent) => {
-    if (typeof event.data === "string") received.push(JSON.parse(event.data) as Envelope)
+    if (typeof event.data !== "string") return
+    const read = readIncoming(event.data, assembler)
+    if (read === null || !read.ok) return
+    received.push(read.frame)
   })
   browser.send({ v: 1, type: "hello", role: "web", protocol: { min: 1, max: 1 } })
   await browser.waitFor("tree.snapshot")
