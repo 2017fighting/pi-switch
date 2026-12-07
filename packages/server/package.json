@@ -1,0 +1,13 @@
+{
+  "name": "@piswitch/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/server.ts"
+  },
+  "dependencies": {
+    "@piswitch/protocol": "workspace:*",
+    "hono": "^4.0.0"
+  }
+}

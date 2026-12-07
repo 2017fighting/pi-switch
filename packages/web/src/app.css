@@ -1,0 +1,219 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: min(960px, 100%);
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.app-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.app-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  letter-spacing: -0.01em;
+}
+
+.app-subtitle {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.connection {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.connection-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-400);
+}
+
+.connection[data-state="open"] .connection-mark {
+  background: var(--live);
+}
+
+.connection[data-state="connecting"] .connection-mark {
+  background: var(--stale);
+}
+
+.connection[data-state="closed"] .connection-mark {
+  background: var(--danger);
+}
+
+.app-main {
+  flex: 1;
+}
+
+.empty {
+  padding: 40px 24px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  text-align: center;
+}
+
+.empty h2 {
+  margin: 0 0 6px;
+  font-size: var(--text-md);
+}
+
+.empty p {
+  max-width: 46ch;
+  margin: 0 auto;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.tree {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.machine {
+  padding: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.machine-name {
+  margin: 0 0 12px;
+  font-size: var(--text-md);
+}
+
+.cwd {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.cwd:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.cwd-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  margin: 0 0 8px;
+  font-size: var(--text-sm);
+}
+
+.cwd-label {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.cwd-path {
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
+.instances {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.instance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.instance[data-state="stale"] {
+  color: var(--text-muted);
+}
+
+.instance-name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.state-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.state-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--live);
+}
+
+.state-badge[data-state="stale"] .state-mark {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--stale);
+  background: transparent;
+}
+
+@media (max-width: 600px) {
+  .app {
+    padding: 16px;
+  }
+
+  .machine {
+    padding: 12px;
+  }
+
+  .instance {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

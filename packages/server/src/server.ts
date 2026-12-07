@@ -1,0 +1,337 @@
+import { Hono } from "hono"
+import {
+  PROTOCOL_VERSION,
+  PROTOCOL_CLOSE_CODE,
+  checkRead,
+  encodeFrame,
+  helloExtensionSchema,
+  helloWebSchema,
+  instanceUpdateRequestSchema,
+  protocolRangeSchema,
+  protocolSupportsVersion,
+  readFrame,
+  type Envelope,
+  type HelloExtension,
+  type HelloRejected,
+  type ProtocolRange,
+  type ServerFrame,
+} from "@piswitch/protocol"
+import { createHub, type Hub, type HubClient } from "./hub"
+
+export { createHub } from "./hub"
+export type { Hub, HubClient, InstanceRegistration } from "./hub"
+
+export interface ServerOptions {
+  token: string
+  hostname?: string
+  port?: number
+  /** Extra browser origins allowed to open the unauthenticated web socket. */
+  allowOrigins?: string[]
+  /** Directory containing the built web app (`index.html` + assets). */
+  webDistDir?: string
+  /** Defaults to 30 s: three missed 10 s heartbeats. */
+  staleAfterMs?: number
+  /** Defaults to 5 min stale before gone. */
+  goneAfterMs?: number
+  logLevel?: "silent" | "info" | "debug" | "trace"
+}
+
+export interface RunningServer {
+  port: number
+  httpUrl: string
+  origin: string
+  hub: Hub
+  stop(): Promise<void>
+}
+
+interface SocketData {
+  role: "extension" | "web"
+  hello: boolean
+  instanceId?: string
+  unsubscribe?: () => void
+}
+
+function isWebSocketUpgrade(request: Request): boolean {
+  return request.headers.get("upgrade")?.toLowerCase() === "websocket"
+}
+
+function hasValidToken(request: Request, token: string): boolean {
+  return request.headers.get("authorization") === `Bearer ${token}`
+}
+
+function isAllowedOrigin(request: Request, url: URL, allowOrigins: string[]): boolean {
+  const origin = request.headers.get("origin")
+  if (!origin) return false
+  return origin === url.origin || allowOrigins.includes(origin)
+}
+
+function contentType(fileType: string): string {
+  return fileType || "application/octet-stream"
+}
+
+export function startServer(options: ServerOptions): RunningServer {
+  if (!options.token) throw new Error("PISWITCH_TOKEN is required")
+
+  const hostname = options.hostname ?? "127.0.0.1"
+  const allowOrigins = options.allowOrigins ?? []
+  const webDistDir = options.webDistDir ?? new URL("../../web/dist", import.meta.url).pathname
+  const logLevel = options.logLevel ?? "info"
+  const startedAt = Date.now()
+
+  const shouldLog = (level: "info" | "debug" | "trace") => {
+    if (logLevel === "silent") return false
+    if (logLevel === "info") return level === "info"
+    if (logLevel === "debug") return level === "info" || level === "debug"
+    return true
+  }
+
+  const log = (level: "info" | "debug" | "trace", event: string, fields: Record<string, unknown> = {}) => {
+    if (!shouldLog(level)) return
+    process.stderr.write(`${JSON.stringify({ level, event, at: new Date().toISOString(), ...fields })}\n`)
+  }
+
+  const hub = createHub({
+    staleAfterMs: options.staleAfterMs,
+    goneAfterMs: options.goneAfterMs,
+  })
+
+  const app = new Hono()
+
+  app.get("/healthz", (context) => {
+    return context.json({
+      ok: true,
+      instances: hub.instanceCount(),
+      uptime: Math.floor((Date.now() - startedAt) / 1000),
+    })
+  })
+
+  async function serveAsset(pathname: string): Promise<Response> {
+    const segments = pathname.split("/").filter(Boolean)
+    if (segments.some((segment) => segment === "..")) {
+      return new Response("Not found", { status: 404 })
+    }
+
+    const relative = segments.length === 0 ? "index.html" : segments.join("/")
+    const candidate = Bun.file(`${webDistDir}/${relative}`)
+    if (await candidate.exists()) {
+      return new Response(candidate, { headers: { "content-type": contentType(candidate.type) } })
+    }
+
+    if (/\.[^/]+$/.test(relative)) {
+      return new Response("Not found", { status: 404 })
+    }
+
+    const index = Bun.file(`${webDistDir}/index.html`)
+    if (await index.exists()) {
+      return new Response(index, { headers: { "content-type": "text/html; charset=utf-8" } })
+    }
+
+    return new Response("PiSwitch web build not found", { status: 503 })
+  }
+
+  app.get("*", (context) => serveAsset(new URL(context.req.url).pathname))
+
+  const server = Bun.serve<SocketData>({
+    hostname,
+    port: options.port ?? 7777,
+    fetch(request, bunServer) {
+      const url = new URL(request.url)
+
+      if (url.pathname === "/ext") {
+        if (!hasValidToken(request, options.token)) {
+          log("info", "upgrade.rejected", { path: url.pathname, status: 401 })
+          return new Response("Unauthorized", { status: 401 })
+        }
+        if (!isWebSocketUpgrade(request)) {
+          return new Response("Expected WebSocket", { status: 426 })
+        }
+        const upgraded = bunServer.upgrade(request, {
+          data: { role: "extension", hello: false },
+        })
+        if (upgraded) {
+          log("info", "upgrade.accepted", { path: url.pathname, role: "extension" })
+          return undefined
+        }
+        return new Response("Upgrade failed", { status: 400 })
+      }
+
+      if (isWebSocketUpgrade(request) && (url.pathname === "/" || url.pathname === "/web")) {
+        if (!isAllowedOrigin(request, url, allowOrigins)) {
+          log("info", "upgrade.rejected", {
+            path: url.pathname,
+            status: 403,
+            origin: request.headers.get("origin"),
+          })
+          return new Response("Forbidden", { status: 403 })
+        }
+        const upgraded = bunServer.upgrade(request, {
+          data: { role: "web", hello: false },
+        })
+        if (upgraded) {
+          log("info", "upgrade.accepted", { path: url.pathname, role: "web" })
+          return undefined
+        }
+        return new Response("Upgrade failed", { status: 400 })
+      }
+
+      return app.fetch(request)
+    },
+    websocket: {
+      open() {},
+      message(socket, message) {
+        handleFrame(socket, message)
+      },
+      close(socket, code, reason) {
+        if (socket.data.unsubscribe) socket.data.unsubscribe()
+        if (socket.data.role === "extension" && socket.data.instanceId) {
+          hub.leave(socket.data.instanceId, reason || "socket_closed")
+          log("info", "instance.left", {
+            instanceId: socket.data.instanceId,
+            reason: reason || "socket_closed",
+            code,
+          })
+        }
+      },
+      drain() {},
+    },
+  })
+
+  function send(socket: Bun.ServerWebSocket<SocketData>, frame: ServerFrame) {
+    try {
+      socket.send(encodeFrame(frame))
+    } catch {
+      socket.close(1011, "send_failed")
+    }
+  }
+
+  function closeForProtocolMismatch(socket: Bun.ServerWebSocket<SocketData>) {
+    socket.close(PROTOCOL_CLOSE_CODE, "protocol_unsupported")
+  }
+
+  function handleHello(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
+    if (frame.role === "extension") {
+      if (
+        checkRead(protocolRangeSchema, frame.protocol) &&
+        !protocolSupportsVersion(frame.protocol as ProtocolRange)
+      ) {
+        closeForProtocolMismatch(socket)
+        return
+      }
+      if (!checkRead(helloExtensionSchema, frame)) {
+        socket.close(4400, "invalid_hello")
+        return
+      }
+      const hello = frame as unknown as HelloExtension
+
+      const client: HubClient = {
+        send: (out) => send(socket, out),
+      }
+      const result = hub.join(
+        {
+          instanceId: hello.instanceId,
+          machine: hello.machine,
+          cwd: hello.cwd,
+          name: hello.name,
+        },
+        client,
+      )
+
+      if (!result.ok) {
+        const rejected: HelloRejected = {
+          v: 1,
+          type: "hello",
+          ok: false,
+          code: result.code,
+        }
+        send(socket, rejected)
+        socket.close(4409, result.code)
+        return
+      }
+
+      socket.data.hello = true
+      socket.data.instanceId = hello.instanceId
+      log("info", "instance.joined", {
+        instanceId: hello.instanceId,
+        machineId: hello.machine.id,
+        cwd: hello.cwd.path,
+      })
+      return
+    }
+
+    if (frame.role === "web") {
+      if (
+        checkRead(protocolRangeSchema, frame.protocol) &&
+        !protocolSupportsVersion(frame.protocol as ProtocolRange)
+      ) {
+        closeForProtocolMismatch(socket)
+        return
+      }
+      if (!checkRead(helloWebSchema, frame)) {
+        socket.close(4400, "invalid_hello")
+        return
+      }
+
+      const client: HubClient = {
+        send: (out) => send(socket, out),
+      }
+      const snapshot = hub.list()
+      socket.data.hello = true
+      socket.data.unsubscribe = hub.subscribe(client)
+      send(socket, snapshot)
+      return
+    }
+
+    socket.close(4400, "invalid_hello")
+  }
+
+  function handleFrame(socket: Bun.ServerWebSocket<SocketData>, message: string | Buffer) {
+    const read = readFrame(message)
+    if (!read.ok) {
+      socket.close(4400, read.code)
+      return
+    }
+
+    const frame = read.frame
+    if (frame.v !== PROTOCOL_VERSION) {
+      closeForProtocolMismatch(socket)
+      return
+    }
+
+    if (!socket.data.hello) {
+      if (frame.type !== "hello") {
+        socket.close(4400, "expected_hello")
+        return
+      }
+      handleHello(socket, frame)
+      return
+    }
+
+    if (frame.type === "heartbeat" && socket.data.role === "extension" && socket.data.instanceId) {
+      hub.touch(socket.data.instanceId)
+      return
+    }
+
+    if (frame.type === "instance.updated" && socket.data.role === "extension" && socket.data.instanceId) {
+      if (checkRead(instanceUpdateRequestSchema, frame)) {
+        hub.rename(socket.data.instanceId, frame.name)
+      }
+      return
+    }
+
+    // Readers ignore frames they do not understand within a major version.
+  }
+
+  const origin = `http://${hostname}:${server.port}`
+  log("info", "server.started", { hostname, port: server.port })
+
+  return {
+    port: server.port,
+    httpUrl: origin,
+    origin,
+    hub,
+    async stop() {
+      hub.dispose()
+      await server.stop(true)
+    },
+  }
+}

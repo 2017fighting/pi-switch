@@ -1,0 +1,82 @@
+import { describe, expect, test } from "bun:test"
+import { applyFrame, emptyTree, instanceCount, type TreeState } from "../src/tree"
+
+const machine = { id: "machine-1", name: "workstation" }
+const cwd = { path: "/home/dev/project", label: "~/project" }
+const instance = {
+  instanceId: "instance-1",
+  name: "refactor-wire",
+  model: null,
+  cwd,
+  state: "live" as const,
+  hasPendingInteraction: false,
+  seq: 2,
+}
+
+function snapshot(): TreeState {
+  return applyFrame(emptyTree, {
+    v: 1,
+    type: "tree.snapshot",
+    seq: 1,
+    machines: [{ machine, cwds: [{ cwd, instances: [instance] }] }],
+  })
+}
+
+describe("web tree reducer", () => {
+  test("a snapshot paints machine, cwd and instance", () => {
+    const state = snapshot()
+    expect(state.machines).toHaveLength(1)
+    expect(state.machines[0].cwds[0].instances[0].name).toBe("refactor-wire")
+    expect(instanceCount(state)).toBe(1)
+  })
+
+  test("instance.joined adds a second instance under the right cwd", () => {
+    const state = applyFrame(snapshot(), {
+      v: 1,
+      type: "instance.joined",
+      seq: 3,
+      machine,
+      instance: { ...instance, instanceId: "instance-2", name: "auth-refactor", seq: 3 },
+    })
+    const names = state.machines[0].cwds[0].instances.map((entry) => entry.name)
+    expect(names).toEqual(["auth-refactor", "refactor-wire"])
+  })
+
+  test("instance.stale updates the state in place without reordering", () => {
+    const state = applyFrame(snapshot(), {
+      v: 1,
+      type: "instance.stale",
+      seq: 4,
+      instance: { ...instance, state: "stale", seq: 4 },
+    })
+    expect(state.machines[0].cwds[0].instances[0].state).toBe("stale")
+    expect(instanceCount(state)).toBe(1)
+  })
+
+  test("instance.updated renames the instance", () => {
+    const state = applyFrame(snapshot(), {
+      v: 1,
+      type: "instance.updated",
+      seq: 5,
+      instance: { ...instance, name: "renamed-at-terminal", seq: 5 },
+    })
+    expect(state.machines[0].cwds[0].instances[0].name).toBe("renamed-at-terminal")
+  })
+
+  test("instance.left removes the instance and prunes empty groups", () => {
+    const state = applyFrame(snapshot(), {
+      v: 1,
+      type: "instance.left",
+      seq: 6,
+      instanceId: "instance-1",
+      reason: "socket_closed",
+    })
+    expect(state.machines).toEqual([])
+  })
+
+  test("an unknown frame leaves the tree untouched", () => {
+    const before = snapshot()
+    const after = applyFrame(before, { v: 1, type: "future.frame" } as never)
+    expect(after).toBe(before)
+  })
+})
