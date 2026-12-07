@@ -145,14 +145,17 @@ describe("asking the web", () => {
   })
 
   test("a questionnaire nobody answered closes as aborted, so the card leaves every window", async () => {
+    // The questioner gave up before any window answered: the card is on screen and
+    // has to leave it, so the plugin owns a close even with no answer to name.
     const h = harness()
-    const open = h.open()
-    const remote = askRemotely(h.sdk, params, open)
+    const open = new OpenQuestionnaire("call-1", questions, "tui")
+    const remote = askRemotely(h.sdk, params, open, 0)
     await Bun.sleep(1)
 
     remote.close()
+    await Bun.sleep(1)
     expect(h.peer.closed).toEqual([
-      { interactionId: h.peer.requests[0]!.interactionId, resolution: "aborted", source: undefined },
+      { interactionId: h.peer.requests[0]!.interactionId, resolution: "aborted" },
     ])
   })
 })

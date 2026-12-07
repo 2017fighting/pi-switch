@@ -27,7 +27,7 @@ import {
 	YIELD_TO_OVERLAY,
 } from "./presentation.ts";
 import { type DialogUI, hasDialogUI, runRpcQuestionnaire } from "./rpc-fallback.ts";
-import { askRemotely, type RemoteQuestion } from "./remote-answer.ts";
+import { askRemotely, REMOTE_ASK_PROBE_TIMEOUT_MS, type RemoteQuestion } from "./remote-answer.ts";
 import { displayLabel, t } from "./state/i18n-bridge.ts";
 import { sentinelsToAppend } from "./state/row-intent.ts";
 import { normalizeQuestionParams, prepareQuestionArguments } from "./tool/normalize-params.ts";
@@ -85,9 +85,12 @@ function emitAskUserBlockedEvent(pi: ExtensionAPI, active: boolean, toolCallId: 
  * so a questionnaire asked before the pi-switch extension announces still reaches a
  * web client once one arrives — and a pi with no extension loaded answers nothing,
  * leaving `settled` at `unsupported`.
+ *
+ * The probe window is `askRemotely`'s too, so the plugin's own close can never be
+ * owed for a request that no window ever received.
  */
 function bindPiSwitch(pi: ExtensionAPI): PiSwitch {
-	return createPiSwitch(pi);
+	return createPiSwitch(pi, { probeTimeoutMs: REMOTE_ASK_PROBE_TIMEOUT_MS });
 }
 
 /** Non-interactive host backstop (the reconciler normally strips the tool first). */
