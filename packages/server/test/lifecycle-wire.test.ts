@@ -132,6 +132,45 @@ describe("server wire: the session lifecycle", () => {
     })
   })
 
+  withServer("every one of the seven actions crosses both hops", async (ctx) => {
+    const browser = await ctx.browser()
+    await browser.waitFor("tree.snapshot")
+    const extension = await ctx.extension()
+    await browser.waitFor("instance.joined")
+
+    const actions: Array<{ action: string; target?: { sessionPath?: string; entryId?: string } }> = [
+      { action: "new" },
+      { action: "resume", target: { sessionPath: "/sessions/one.jsonl" } },
+      { action: "tree", target: { entryId: "entry-4" } },
+      { action: "fork", target: { entryId: "entry-4" } },
+      { action: "clone", target: { entryId: "entry-4" } },
+      { action: "reload" },
+      { action: "quit" },
+    ]
+
+    for (const { action, target } of actions) {
+      const requestId = `${action}-1`
+      browser.send({
+        v: 1,
+        type: "cmd.session",
+        instanceId: "instance-1",
+        requestId,
+        action,
+        ...(target ?? {}),
+      } as never)
+
+      expect(await extension.waitFor("cmd.session")).toMatchObject({ requestId, action, ...(target ?? {}) })
+
+      extension.send({ v: 1, type: "res.session", requestId, ok: true, action, cancelled: false } as never)
+      expect(await browser.waitFor("res.session")).toMatchObject({
+        instanceId: "instance-1",
+        requestId,
+        action,
+        cancelled: false,
+      })
+    }
+  })
+
   withServer("a lifecycle command to a vanished instance fails fast", async (ctx) => {
     const browser = await ctx.browser()
     await browser.waitFor("tree.snapshot")
