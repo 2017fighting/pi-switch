@@ -13,12 +13,33 @@ import {
   type ResAbort,
   type ResError,
   type ResPrompt,
+  type ResSession,
+  type ResSessionList,
+  type ResSessionTree,
   type ServerFrame,
   type SessionFrame,
+  type SessionSummary,
+  type SessionTreeEntry,
 } from "@piswitch/protocol"
 import { useEffect, useRef, useState } from "react"
 import type { ComposerNotice } from "./ComposerView"
+import { LifecycleSheet } from "./LifecycleView"
 import { abortRequest, commandErrorLabel, dispositionLabel, promptRequest, type ComposerAction } from "./composer"
+import {
+  cancelledNotice,
+  commandSpec,
+  endsInstance,
+  leftNotice,
+  lifecycleCommandFor,
+  pickerFailed,
+  pickerFilled,
+  pickerOptionsFor,
+  sessionListRequest,
+  sessionTreeRequest,
+  sheetOpened,
+  type LifecycleAction,
+  type LifecycleSheet as LifecycleSheetState,
+} from "./lifecycle"
 import { TranscriptPane } from "./TranscriptPane"
 import { applyFrame, emptyTree, findInstance, instanceCount, type TreeState } from "./tree"
 import {
@@ -68,10 +89,19 @@ export function App() {
   const [selected, setSelected] = useState<string | undefined>(undefined)
   const [connection, setConnection] = useState<ConnectionState>("connecting")
   const [notices, setNotices] = useState<Record<string, ComposerNotice>>({})
+  const [sheet, setSheet] = useState<LifecycleSheetState>({ step: "closed" })
+  /** What the tree says after an instance-ending command took the reader's instance away. */
+  const [treeNotice, setTreeNotice] = useState<string | undefined>(undefined)
   const socketRef = useRef<WebSocket | undefined>(undefined)
   const requestCounter = useRef(0)
   const pageRequests = useRef(new Map<string, PageRequest>())
   const bodyRequests = useRef(new Map<string, BodyRequest>())
+  /** Picker requests, so an answer lands in the sheet that asked for it. */
+  const pickerRequests = useRef(new Map<string, LifecycleAction>())
+  /** The instance-ending command in flight per instance: it explains the leave. */
+  const endingActions = useRef(new Map<string, LifecycleAction>())
+  /** The instance the open sheet belongs to, so another instance's leave does not close it. */
+  const sheetInstance = useRef<string | undefined>(undefined)
 
   const send = (frame: ClientFrame) => {
     const socket = socketRef.current
@@ -138,6 +168,39 @@ export function App() {
     setTranscripts((current) => ({ ...current, [instanceId]: current[instanceId] ?? emptyTranscript }))
   }
 
+  /**
+   * A lifecycle answer. `cancelled` is pi refusing the replacement, so the
+   * reader stays where they were; a tree move keeps the instance but changes the
+   * branch it draws, so the transcript is asked for again.
+   */
+  const handleLifecycleOutcome = (response: ResSession) => {
+    if (response.cancelled) {
+      endingActions.current.delete(response.instanceId)
+      setNotices((current) => ({
+        ...current,
+        [response.instanceId]: { tone: "info", text: cancelledNotice(response.action) },
+      }))
+      return
+    }
+
+    if (response.action === "tree") {
+      send({ v: 1, type: "history.subscribe", instanceId: response.instanceId })
+    }
+  }
+
+  /** The picker that asked gets the answer; a sheet that closed meanwhile stays closed. */
+  const fillPicker = (
+    requestId: string,
+    answer: { sessions?: SessionSummary[]; entries?: SessionTreeEntry[]; leafId?: string | null },
+  ) => {
+    const action = pickerRequests.current.get(requestId)
+    if (!action) return
+    pickerRequests.current.delete(requestId)
+
+    const source = commandSpec(action).picker?.source
+    if (source) setSheet((current) => pickerFilled(current, pickerOptionsFor(source, answer)))
+  }
+
   useEffect(() => {
     const socket = new WebSocket(socketUrl())
     socketRef.current = socket
@@ -175,11 +238,33 @@ export function App() {
           }))
         } else if (read.frame.type === "res.error") {
           const response = read.frame as unknown as ResError
-          setNotices((current) => ({
-            ...current,
-            [response.instanceId]: { tone: "error", text: commandErrorLabel(response.code) },
-          }))
+          const action = pickerRequests.current.get(response.requestId)
+          if (action) {
+            pickerRequests.current.delete(response.requestId)
+            setSheet((current) => pickerFailed(current, commandErrorLabel(response.code)))
+          } else {
+            setNotices((current) => ({
+              ...current,
+              [response.instanceId]: { tone: "error", text: commandErrorLabel(response.code) },
+            }))
+          }
         }
+        return
+      }
+
+      if (frame.type === "res.session") {
+        handleLifecycleOutcome(frame as unknown as ResSession)
+        return
+      }
+
+      if (frame.type === "res.session_list") {
+        fillPicker(String(frame.requestId), { sessions: (frame as unknown as ResSessionList).sessions })
+        return
+      }
+
+      if (frame.type === "res.session_tree") {
+        const answer = frame as unknown as ResSessionTree
+        fillPicker(String(frame.requestId), { entries: answer.entries, leafId: answer.leafId })
         return
       }
 
@@ -227,6 +312,13 @@ export function App() {
           const { [serverFrame.instanceId]: _gone, ...rest } = current
           return rest
         })
+        const ended = endingActions.current.get(serverFrame.instanceId)
+        endingActions.current.delete(serverFrame.instanceId)
+        if (ended) setTreeNotice(leftNotice(ended))
+        if (sheetInstance.current === serverFrame.instanceId) {
+          sheetInstance.current = undefined
+          setSheet({ step: "closed" })
+        }
         setSelected((current) => (current === serverFrame.instanceId ? undefined : current))
       }
     }
@@ -243,6 +335,28 @@ export function App() {
 
   const count = instanceCount(tree)
   const instance: InstanceView | undefined = selected ? findInstance(tree, selected) : undefined
+
+  /** Opening a command: confirm where it has a consequence, ask the machine where it needs choices. */
+  const openLifecycle = (instanceId: string, action: LifecycleAction) => {
+    sheetInstance.current = instanceId
+    setSheet(sheetOpened(action))
+
+    const picker = commandSpec(action).picker
+    if (!picker) return
+
+    const requestId = `pick-${(requestCounter.current += 1)}`
+    pickerRequests.current.set(requestId, action)
+    if (picker.source === "sessions") send(sessionListRequest(instanceId, requestId))
+    else send(sessionTreeRequest(instanceId, requestId))
+  }
+
+  const runLifecycle = (instanceId: string, action: LifecycleAction, pickedId?: string) => {
+    // Remembered per instance: the leave it causes is what the tree has to explain.
+    if (endsInstance(action)) endingActions.current.set(instanceId, action)
+    send(lifecycleCommandFor(instanceId, crypto.randomUUID(), action, pickedId))
+    sheetInstance.current = undefined
+    setSheet({ step: "closed" })
+  }
 
   const sendPrompt = (action: ComposerAction, text: string) => {
     const socket = socketRef.current
@@ -280,16 +394,33 @@ export function App() {
 
       <main className="app-main">
         {instance ? (
-          <TranscriptPane
-            instance={instance}
-            transcript={transcripts[instance.instanceId] ?? emptyTranscript}
-            onClose={() => setSelected(undefined)}
-            onPrompt={sendPrompt}
-            onAbort={abortRun}
-            {...(notices[instance.instanceId] ? { composerNotice: notices[instance.instanceId] } : {})}
-            onLoadOlder={() => loadOlder(instance.instanceId)}
-            onFetchBody={(entryId, part) => fetchBody(instance.instanceId, entryId, part)}
-          />
+          <>
+            <TranscriptPane
+              instance={instance}
+              transcript={transcripts[instance.instanceId] ?? emptyTranscript}
+              onClose={() => setSelected(undefined)}
+              onPrompt={sendPrompt}
+              onAbort={abortRun}
+              {...(notices[instance.instanceId] ? { composerNotice: notices[instance.instanceId] } : {})}
+              onLoadOlder={() => loadOlder(instance.instanceId)}
+              onFetchBody={(entryId, part) => fetchBody(instance.instanceId, entryId, part)}
+              onCommand={(action) => openLifecycle(instance.instanceId, action)}
+            />
+            <LifecycleSheet
+              sheet={sheet}
+              instance={instance}
+              onConfirm={() => {
+                if (sheet.step === "confirm") runLifecycle(instance.instanceId, sheet.action)
+              }}
+              onPick={(option) => {
+                if (sheet.step === "pick") runLifecycle(instance.instanceId, sheet.action, option.id)
+              }}
+              onCancel={() => {
+                sheetInstance.current = undefined
+                setSheet({ step: "closed" })
+              }}
+            />
+          </>
         ) : count === 0 ? (
           <section className="empty" aria-live="polite">
             <h2>No live instances</h2>
@@ -300,6 +431,12 @@ export function App() {
           </section>
         ) : (
           <div className="tree-scroll">
+            {treeNotice ? (
+              <p className="tree-notice" role="status">
+                {treeNotice}
+              </p>
+            ) : null}
+
             <nav className="tree" aria-label="Instance tree">
               {tree.machines.map((machineEntry) => (
                 <section

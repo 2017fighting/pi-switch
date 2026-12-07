@@ -58,4 +58,11 @@ describe("command feedback", () => {
     expect(commandErrorLabel("instance_not_found")).toBe("This instance is no longer live.")
     expect(commandErrorLabel("prompt_failed")).toContain("prompt_failed")
   })
+
+  test("a session command that failed says which part of it failed", () => {
+    expect(commandErrorLabel("session_target_missing")).toContain("Nothing was chosen")
+    expect(commandErrorLabel("session_failed")).toContain("pi could not")
+    expect(commandErrorLabel("session_list_failed")).toContain("session list")
+    expect(commandErrorLabel("session_tree_failed")).toContain("session tree")
+  })
 })

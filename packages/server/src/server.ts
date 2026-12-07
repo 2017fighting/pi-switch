@@ -5,6 +5,9 @@ import {
   checkRead,
   cmdAbortRequestSchema,
   cmdPromptRequestSchema,
+  cmdSessionListRequestSchema,
+  cmdSessionRequestSchema,
+  cmdSessionTreeRequestSchema,
   encodeFrame,
   helloExtensionSchema,
   helloWebSchema,
@@ -22,11 +25,18 @@ import {
   resAbortEventSchema,
   resErrorEventSchema,
   resPromptEventSchema,
+  resSessionEventSchema,
+  resSessionListEventSchema,
+  resSessionTreeEventSchema,
   sessionEventSchemaFor,
   type CmdAbort,
   type CmdAbortRequest,
   type CmdPrompt,
   type CmdPromptRequest,
+  type CmdSession,
+  type CmdSessionList,
+  type CmdSessionRequest,
+  type CmdSessionTree,
   type CommandFrame,
   type Envelope,
   type HelloExtension,
@@ -36,6 +46,9 @@ import {
   type ResAbortEvent,
   type ResErrorEvent,
   type ResPromptEvent,
+  type ResSessionEvent,
+  type ResSessionListEvent,
+  type ResSessionTreeEvent,
   type ServerFrame,
   type SessionEvent,
 } from "@piswitch/protocol"
@@ -381,6 +394,43 @@ export function startServer(options: ServerOptions): RunningServer {
       if (!hub.command(request.instanceId, command, reply)) {
         rejectVanishedInstance(socket, request.instanceId, request.requestId)
       }
+      return
+    }
+
+    if (frame.type === "cmd.session") {
+      if (!checkRead(cmdSessionRequestSchema, frame)) return
+      const request = frame as unknown as CmdSessionRequest
+      const command: CmdSession = {
+        v: 1,
+        type: "cmd.session",
+        requestId: request.requestId,
+        action: request.action,
+        ...(request.sessionPath ? { sessionPath: request.sessionPath } : {}),
+        ...(request.entryId ? { entryId: request.entryId } : {}),
+      }
+      if (!hub.command(request.instanceId, command, reply)) {
+        rejectVanishedInstance(socket, request.instanceId, request.requestId)
+      }
+      return
+    }
+
+    if (frame.type === "cmd.session_list") {
+      if (!checkRead(cmdSessionListRequestSchema, frame)) return
+      const request = frame as unknown as CmdSessionListRequest
+      const command: CmdSessionList = { v: 1, type: "cmd.session_list", requestId: request.requestId }
+      if (!hub.command(request.instanceId, command, reply)) {
+        rejectVanishedInstance(socket, request.instanceId, request.requestId)
+      }
+      return
+    }
+
+    if (frame.type === "cmd.session_tree") {
+      if (!checkRead(cmdSessionTreeRequestSchema, frame)) return
+      const request = frame as unknown as CmdSessionTreeRequest
+      const command: CmdSessionTree = { v: 1, type: "cmd.session_tree", requestId: request.requestId }
+      if (!hub.command(request.instanceId, command, reply)) {
+        rejectVanishedInstance(socket, request.instanceId, request.requestId)
+      }
     }
   }
 
@@ -414,6 +464,48 @@ export function startServer(options: ServerOptions): RunningServer {
       if (!checkRead(resErrorEventSchema, frame)) return
       const event = frame as unknown as ResErrorEvent
       hub.respond({ v: 1, type: "res.error", instanceId, requestId: event.requestId, code: event.code })
+      return
+    }
+
+    if (frame.type === "res.session") {
+      if (!checkRead(resSessionEventSchema, frame)) return
+      const event = frame as unknown as ResSessionEvent
+      hub.respond({
+        v: 1,
+        type: "res.session",
+        instanceId,
+        requestId: event.requestId,
+        ok: true,
+        action: event.action,
+        cancelled: event.cancelled,
+      })
+      return
+    }
+
+    if (frame.type === "res.session_list") {
+      if (!checkRead(resSessionListEventSchema, frame)) return
+      const event = frame as unknown as ResSessionListEvent
+      hub.respond({
+        v: 1,
+        type: "res.session_list",
+        instanceId,
+        requestId: event.requestId,
+        sessions: event.sessions,
+      })
+      return
+    }
+
+    if (frame.type === "res.session_tree") {
+      if (!checkRead(resSessionTreeEventSchema, frame)) return
+      const event = frame as unknown as ResSessionTreeEvent
+      hub.respond({
+        v: 1,
+        type: "res.session_tree",
+        instanceId,
+        requestId: event.requestId,
+        leafId: event.leafId,
+        entries: event.entries,
+      })
     }
   }
 
