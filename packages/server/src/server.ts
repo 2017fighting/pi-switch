@@ -25,6 +25,10 @@ import {
   historyPageRequestSchema,
   historySubscribeSchema,
   instanceUpdateRequestSchema,
+  isPluginFrame,
+  PLUGIN_LIST_PENDING_TYPE,
+  pluginListPendingReplySchema,
+  pluginListPendingRequestSchema,
   protocolRangeSchema,
   protocolSupportsVersion,
   readIncoming,
@@ -54,6 +58,12 @@ import {
   type HistoryPageErrorReply,
   type HistoryPageReply,
   type HistoryRequest,
+  type PluginEvent,
+  type PluginListPendingFrame,
+  type PluginListPendingRelay,
+  type PluginListPendingRequest,
+  type PluginListPendingReply,
+  type PluginRelay,
   type ProtocolRange,
   type RelayedRequest,
   type ResAbortEvent,
@@ -320,7 +330,7 @@ export function startServer(options: ServerOptions): RunningServer {
    */
   function send(
     socket: Bun.ServerWebSocket<SocketData>,
-    frame: ServerFrame | CommandFrame | RelayedRequest,
+    frame: ServerFrame | CommandFrame | RelayedRequest | PluginRelay,
   ) {
     if (socket.data.fanout) {
       socket.data.fanout.send(frame)
@@ -675,6 +685,31 @@ export function startServer(options: ServerOptions): RunningServer {
       return
     }
 
+    // The plugin family is opaque: the server stamps it and moves it, and never
+    // reads `payload`, so a new capability adds zero server code.
+    if (isPluginFrame(frame.type) && socket.data.role === "extension" && socket.data.instanceId) {
+      if (frame.type === PLUGIN_LIST_PENDING_TYPE) {
+        relayListPendingReply(socket, frame)
+        return
+      }
+      if (!Object.hasOwn(frame, "payload")) return
+      hub.publishPlugin(socket.data.instanceId, {
+        v: PROTOCOL_VERSION,
+        type: frame.type,
+        payload: frame.payload,
+      })
+      return
+    }
+
+    if (isPluginFrame(frame.type) && socket.data.role === "web") {
+      if (frame.type === PLUGIN_LIST_PENDING_TYPE) {
+        relayListPendingRequest(socket, frame)
+        return
+      }
+      relayPluginToInstance(socket, frame)
+      return
+    }
+
     if (socket.data.role === "extension" && socket.data.instanceId && isHistoryRequest(frame.type)) {
       relayToRequester(socket, frame)
       return
@@ -729,6 +764,73 @@ export function startServer(options: ServerOptions): RunningServer {
       items: event.items,
       truncated: event.truncated,
     })
+  }
+
+  /**
+   * Hand a browser's `plugin.listPending` to the machine that owns the session,
+   * so the extension answers from the cache of requests it has seen. The request
+   * id is kept here: the reply goes back to this browser only.
+   */
+  function relayListPendingRequest(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
+    if (!checkRead(pluginListPendingRequestSchema, frame)) return
+    const request = frame as unknown as PluginListPendingRequest
+
+    const relay: PluginListPendingRelay = {
+      v: PROTOCOL_VERSION,
+      type: PLUGIN_LIST_PENDING_TYPE,
+      requestId: request.requestId,
+    }
+    if (!hub.forward(request.instanceId, relay)) {
+      send(socket, {
+        v: PROTOCOL_VERSION,
+        type: PLUGIN_LIST_PENDING_TYPE,
+        instanceId: request.instanceId,
+        requestId: request.requestId,
+        ok: false,
+        code: "instance_not_found",
+      })
+      return
+    }
+
+    pending.set(pendingKey(request.instanceId, request.requestId), {
+      requester: socket,
+      instanceId: request.instanceId,
+    })
+  }
+
+  /** The machine's `plugin.listPending` answer, stamped with the instance for the browser. */
+  function relayListPendingReply(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
+    const instanceId = socket.data.instanceId
+    if (!instanceId || typeof frame.requestId !== "string") return
+
+    const key = pendingKey(instanceId, frame.requestId)
+    const request = pending.get(key)
+    if (!request) return
+    pending.delete(key)
+
+    if (!checkRead(pluginListPendingReplySchema, frame)) return
+    send(request.requester, {
+      ...(frame as unknown as PluginListPendingReply),
+      instanceId,
+    } as PluginListPendingFrame)
+  }
+
+  /**
+   * A browser's plugin event goes to the owning extension socket, stripped of the
+   * instance id: on that hop the socket is the instance. The payload crosses
+   * untouched — the server cannot tell one capability from another.
+   */
+  function relayPluginToInstance(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
+    const instanceId = frame.instanceId
+    if (typeof instanceId !== "string") return
+
+    const relay: PluginEvent = { v: PROTOCOL_VERSION, type: frame.type, payload: frame.payload }
+    if (hub.forward(instanceId, relay)) return
+
+    // The card is waiting on a verdict, so fail it now with the attempt id the
+    // browser minted inside the opaque payload rather than let it hang.
+    const attempt = (frame.payload as { requestId?: unknown } | null)?.requestId
+    if (typeof attempt === "string") rejectVanishedInstance(socket, instanceId, attempt)
   }
 
   /**

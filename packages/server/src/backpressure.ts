@@ -1,6 +1,7 @@
 import {
   encodeChunked,
   type CommandFrame,
+  type PluginRelay,
   type RelayedRequest,
   type ServerFrame,
 } from "@piswitch/protocol"
@@ -65,7 +66,7 @@ export class FanoutSocket implements HubClient {
     return this.#paused
   }
 
-  send(frame: ServerFrame | CommandFrame | RelayedRequest): void {
+  send(frame: ServerFrame | CommandFrame | RelayedRequest | PluginRelay): void {
     if (this.#closed) return
     this.#outbox.push(...encodeChunked(frame))
     this.#flush()

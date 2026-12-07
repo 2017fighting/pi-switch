@@ -17,6 +17,8 @@ import {
   type InstanceUpdated,
   type InstanceView,
   type Machine,
+  type PluginEvent,
+  type PluginRelay,
   type RelayedRequest,
   type ResponseFrame,
   type ServerFrame,
@@ -30,7 +32,7 @@ import {
 
 export interface HubClient {
   /** A command goes to an extension socket, a request is relayed, anything else is fanned out. */
-  send(frame: ServerFrame | CommandFrame | RelayedRequest): void
+  send(frame: ServerFrame | CommandFrame | RelayedRequest | PluginRelay): void
 }
 
 export interface InstanceRegistration {
@@ -81,6 +83,12 @@ export interface Hub {
    */
   publish(instanceId: string, event: SessionEvent): boolean
   /**
+   * Fan one opaque plugin event out, stamping the instance it belongs to and the
+   * next seq. The server never looks inside `payload`, so a new capability needs
+   * no server code. False when the instance is no longer known.
+   */
+  publishPlugin(instanceId: string, event: PluginEvent): boolean
+  /**
    * Relay a command to one instance's extension socket, remembering the web
    * client that asked so the response finds it again. False when the instance
    * is no longer known.
@@ -93,8 +101,8 @@ export interface Hub {
    * with the session's identity. Never blocks on the machine.
    */
   snapshot(instanceId: string): InstanceSnapshot | undefined
-  /** Relay a history request to the instance's extension socket. */
-  forward(instanceId: string, frame: HistoryRequest): boolean
+  /** Relay a history or plugin request to the instance's extension socket. */
+  forward(instanceId: string, frame: RelayedRequest | PluginRelay): boolean
   instanceCount(): number
   dispose(): void
 }
@@ -531,6 +539,16 @@ export function createHub(options: HubOptions = {}): Hub {
     }
   }
 
+  function publishPlugin(instanceId: string, event: PluginEvent) {
+    const instance = instances.get(instanceId)
+    if (!instance) return false
+
+    // The capability owns the payload; the frame's type is the only field the
+    // server reads, so no schema here.
+    broadcast({ ...event, seq: nextSeq(), instanceId } as unknown as ServerFrame)
+    return true
+  }
+
   function publishCompletion(instanceId: string, event: CompletionListEvent) {
     const instance = instances.get(instanceId)
     if (!instance) return false
@@ -626,6 +644,7 @@ export function createHub(options: HubOptions = {}): Hub {
     subscribe,
     broadcast,
     publish,
+    publishPlugin,
     publishCompletion,
     command,
     respond,

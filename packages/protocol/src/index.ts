@@ -1412,6 +1412,16 @@ export const pluginListPendingReplySchema = Type.Union([
   ),
 ])
 
+/** The same request on the extension hop: the socket is the instance, so no id. */
+export const pluginListPendingRelaySchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal(PLUGIN_LIST_PENDING_TYPE),
+    requestId: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
 /** The same reply on its way to the browser that asked. */
 export const pluginListPendingFrameSchema = Type.Union([
   Type.Object(
@@ -1457,6 +1467,7 @@ export type PluginInteractionAnswerRequest = Static<typeof pluginInteractionAnsw
 export type PluginListPendingRequest = Static<typeof pluginListPendingRequestSchema>
 export type PluginListPendingReply = Static<typeof pluginListPendingReplySchema>
 export type PluginListPendingFrame = Static<typeof pluginListPendingFrameSchema>
+export type PluginListPendingRelay = Static<typeof pluginListPendingRelaySchema>
 
 /** Any plugin frame an extension writes: a capability's phase, with its payload. */
 export interface PluginEvent {
@@ -1470,6 +1481,9 @@ export interface PluginFrame extends PluginEvent {
   seq: number
   instanceId: string
 }
+
+/** What a browser's plugin frame becomes on the extension hop: the socket is the instance. */
+export type PluginRelay = PluginEvent | PluginListPendingRelay
 
 /** Every projected session frame, as the server fans it out to web clients. */
 export type SessionFrame =
