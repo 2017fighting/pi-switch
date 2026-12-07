@@ -2,8 +2,8 @@ import {
   HISTORY_RING_MAX_BYTES,
   HISTORY_RING_MAX_RECORDS,
   type CommandFrame,
+  type CompletionListEvent,
   type Cwd,
-  type HistoryRequest,
   type InstanceJoined,
   type InstanceLeft,
   type InstanceSnapshot,
@@ -11,6 +11,7 @@ import {
   type InstanceUpdated,
   type InstanceView,
   type Machine,
+  type RelayedRequest,
   type ResponseFrame,
   type ServerFrame,
   type SessionEvent,
@@ -22,8 +23,8 @@ import {
 } from "@piswitch/protocol"
 
 export interface HubClient {
-  /** A command goes to an extension socket, a history request is relayed, anything else is fanned out. */
-  send(frame: ServerFrame | CommandFrame | HistoryRequest): void
+  /** A command goes to an extension socket, a request is relayed, anything else is fanned out. */
+  send(frame: ServerFrame | CommandFrame | RelayedRequest): void
 }
 
 export interface InstanceRegistration {
@@ -392,7 +393,16 @@ export function createHub(options: HubOptions = {}): Hub {
     }
   }
 
-  function forward(instanceId: string, frame: HistoryRequest) {
+  function publishCompletion(instanceId: string, event: CompletionListEvent) {
+    const instance = instances.get(instanceId)
+    if (!instance) return false
+
+    const frame: ServerFrame = { ...event, seq: nextSeq(), instanceId }
+    broadcast(frame)
+    return true
+  }
+
+  function forward(instanceId: string, frame: RelayedRequest) {
     const instance = instances.get(instanceId)
     if (!instance) return false
 
@@ -476,6 +486,7 @@ export function createHub(options: HubOptions = {}): Hub {
     subscribe,
     broadcast,
     publish,
+    publishCompletion,
     command,
     respond,
     snapshot,

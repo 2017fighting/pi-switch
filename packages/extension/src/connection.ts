@@ -25,7 +25,8 @@ export interface ExtensionConnectionOptions {
   onLog?: (message: string) => void
   /**
    * A request the server relayed onto this socket (`history.page`,
-   * `history.blob.get`). Answer it with `reply`.
+   * `history.blob.get`, `completion.list`, `completion.query`). Answer it with
+   * `reply` or `sendFrame`.
    */
   onRequest?: (frame: Envelope) => void
   /** The hello is on the wire, so the first frames may follow it. */
@@ -100,7 +101,12 @@ export class ExtensionConnection {
         this.#options.onCommand?.(read.frame)
         return
       }
-      if (read.frame.type === "history.page" || read.frame.type === "history.blob.get") {
+      if (
+        read.frame.type === "history.page" ||
+        read.frame.type === "history.blob.get" ||
+        read.frame.type === "completion.list" ||
+        read.frame.type === "completion.query"
+      ) {
         this.#options.onRequest?.(read.frame)
       }
     }
