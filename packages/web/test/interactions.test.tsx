@@ -10,14 +10,16 @@ import {
   applyResult,
   emptyInteractions,
   markAttempt,
+  interactionRenderers,
   rendererFor,
   type InteractionCardState,
   type InteractionRenderer,
 } from "../src/interactions"
 
+/** A question from a plugin with no renderer of its own: the generic card's case. */
 const deployQuestion: InteractionRequestRecord = {
   interactionId: "interaction-1",
-  kind: "@piswitch/ask-user-question:questionnaire",
+  kind: "another-plugin:survey",
   version: 1,
   payload: { questions: [{ id: "colour", prompt: "Which colour?" }] },
 }
@@ -152,7 +154,8 @@ describe("the renderer registry", () => {
     expect(rendererFor("another:question", 1, [renderer])).toBeUndefined()
   })
 
-  test("the shipped registry is empty, so every question falls back to the generic card", () => {
+  test("the app's registry is filled by renderers.ts, and every other question falls back", () => {
+    expect(interactionRenderers.length).toBeGreaterThan(0)
     expect(rendererFor(deployQuestion.kind, deployQuestion.version)).toBeUndefined()
   })
 })
@@ -202,7 +205,7 @@ describe("the generic fail-closed card", () => {
     const card = { request: deployQuestion }
     const html = renderToStaticMarkup(<InteractionCards cards={[card]} onSubmit={noop} />)
     expect(html.match(/class="interaction"/g)?.length).toBe(1)
-    expect(html).toContain(deployQuestion.payload.questions[0]!.prompt)
+    expect(html).toContain("Which colour?")
 
     expect(renderToStaticMarkup(<InteractionCards cards={[]} onSubmit={noop} />)).toBe("")
   })
