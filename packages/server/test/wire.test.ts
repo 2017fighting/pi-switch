@@ -366,8 +366,29 @@ describe("server wire: reattaching inside the grace window", () => {
   )
 
   withServer(
+    "a stale instance reattaches while the socket it replaced lingers",
+    { staleAfterMs: 60, goneAfterMs: 5_000 },
+    async (ctx) => {
+      const browser = await ctx.browser()
+      await browser.waitFor("tree.snapshot")
+      const old = await ctx.extension()
+      await browser.waitFor("instance.joined")
+      await browser.waitFor("instance.stale")
+
+      await ctx.extension({ name: "refactor-wire" })
+      const updated = await browser.waitFor("instance.updated")
+      expect(updated).toMatchObject({ instance: { instanceId: "instance-1", state: "live" } })
+
+      // The replaced socket closing late must not take the live instance with it.
+      old.close()
+      await Bun.sleep(80)
+      expect(browser.messages.some((message) => message.type === "instance.left")).toBe(false)
+    },
+  )
+
+  withServer(
     "a cursor the session never had is answered honestly and the instance leaves and rejoins",
-    { staleAfterMs: 5_000, goneAfterMs: 5_000 },
+    { staleAfterMs: 60, goneAfterMs: 5_000 },
     async (ctx) => {
       const browser = await ctx.browser()
       await browser.waitFor("tree.snapshot")
@@ -379,6 +400,8 @@ describe("server wire: reattaching inside the grace window", () => {
       await browser.waitFor("session.entry_id")
 
       extension.drop()
+      // The instance is stale by the time it comes back: still the same reattach.
+      await browser.waitFor("instance.stale")
       const returning = await ctx.extension({ name: "refactor-wire" })
       const cursor = await returning.waitFor("history.page")
       expect(cursor).toMatchObject({ afterEntryId: "u1" })

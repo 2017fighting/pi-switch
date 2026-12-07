@@ -41,6 +41,7 @@ export interface InstanceRegistration {
 }
 
 export type JoinResult = { ok: true } | { ok: false; code: "instance_already_live" }
+
 export interface HubOptions {
   /** Three missed 10 s heartbeats by default. */
   staleAfterMs?: number
