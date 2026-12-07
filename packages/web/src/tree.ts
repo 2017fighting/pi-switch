@@ -119,3 +119,14 @@ export function instanceCount(state: TreeState): number {
     0,
   )
 }
+
+/** The live view of one instance, so the selected pane follows renames and liveness. */
+export function findInstance(state: TreeState, instanceId: string): InstanceView | undefined {
+  for (const machineEntry of state.machines) {
+    for (const group of machineEntry.cwds) {
+      const found = group.instances.find((entry) => entry.instanceId === instanceId)
+      if (found) return found
+    }
+  }
+  return undefined
+}

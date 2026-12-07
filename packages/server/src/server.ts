@@ -10,11 +10,13 @@ import {
   protocolRangeSchema,
   protocolSupportsVersion,
   readFrame,
+  sessionEventSchemaFor,
   type Envelope,
   type HelloExtension,
   type HelloRejected,
   type ProtocolRange,
   type ServerFrame,
+  type SessionEvent,
 } from "@piswitch/protocol"
 import { createHub, type Hub, type HubClient } from "./hub"
 
@@ -314,6 +316,16 @@ export function startServer(options: ServerOptions): RunningServer {
     if (frame.type === "instance.updated" && socket.data.role === "extension" && socket.data.instanceId) {
       if (checkRead(instanceUpdateRequestSchema, frame)) {
         hub.rename(socket.data.instanceId, frame.name)
+      }
+      return
+    }
+
+    if (frame.type.startsWith("session.") && socket.data.role === "extension" && socket.data.instanceId) {
+      // The extension projects; the server only relays what it is given, and only
+      // for a frame this version defines. Unknown session types are ignored.
+      const schema = sessionEventSchemaFor(frame.type)
+      if (schema && checkRead(schema, frame)) {
+        hub.publish(socket.data.instanceId, frame as unknown as SessionEvent)
       }
       return
     }
