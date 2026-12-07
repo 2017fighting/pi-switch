@@ -72,6 +72,13 @@ function withServer(name: string, run: (ctx: TestContext) => Promise<void>): voi
   })
 }
 
+const askedWhileAway = {
+  interactionId: "interaction-2",
+  kind: "my-plugin:confirm",
+  version: 1,
+  payload: { message: "Asked while the socket was down" },
+}
+
 const openRequest = {
   interactionId: "interaction-1",
   kind: "my-plugin:confirm",
@@ -129,7 +136,8 @@ describe("server wire: the opaque plugin relay", () => {
       payload: { interactionId: "interaction-1", requestId: "attempt-1", answer: "yes" },
     })
     await Bun.sleep(25)
-    expect(other.messages).toEqual([])
+    // Presence is per instance, so the neighbour legitimately hears its own count.
+    expect(other.messages.filter((message) => message.type.startsWith("plugin."))).toEqual([])
   })
 
   withServer("an answer for an instance this server does not hold fails fast", async (ctx) => {
@@ -162,7 +170,7 @@ describe("server wire: the opaque plugin relay", () => {
     const relayed = await extension.waitFor("plugin.listPending")
     expect(relayed).toEqual({ v: 1, type: "plugin.listPending", requestId: "pending-1" })
     await Bun.sleep(25)
-    expect(other.messages).toEqual([])
+    expect(other.messages.filter((message) => message.type.startsWith("plugin."))).toEqual([])
 
     extension.send({
       v: 1,
@@ -196,6 +204,120 @@ describe("server wire: the opaque plugin relay", () => {
       requestId: "pending-2",
       ok: false,
       code: "instance_not_found",
+    })
+  })
+})
+
+describe("server wire: the open set survives a reconnect", () => {
+  withServer("a question opened while the socket was down is handed to the browser on reattach", async (ctx) => {
+    const browser = await ctx.browser()
+    const extension = await ctx.extension()
+    await browser.waitFor("instance.joined")
+
+    // A question asked before the drop is in the machine's cache and the server's set.
+    extension.send({ v: 1, type: "plugin.interaction.request", payload: openRequest })
+    await browser.waitFor("plugin.interaction.request")
+
+    extension.drop()
+    // Asked while the socket was down: the browser never saw it.
+    const returning = await ctx.extension()
+    const ask = await returning.waitFor("plugin.listPending")
+    returning.send({
+      v: 1,
+      type: "plugin.listPending",
+      requestId: String(ask.requestId),
+      ok: true,
+      requests: [openRequest, askedWhileAway],
+    })
+
+    const corrected = await browser.waitFor("plugin.interaction.pending")
+    expect(corrected).toMatchObject({
+      type: "plugin.interaction.pending",
+      instanceId: "instance-1",
+      payload: { requests: [openRequest, askedWhileAway] },
+    })
+    expect(typeof corrected.seq).toBe("number")
+  })
+
+  withServer("a question answered elsewhere during the gap is dropped from the browser's cards", async (ctx) => {
+    const browser = await ctx.browser()
+    const extension = await ctx.extension()
+    await browser.waitFor("instance.joined")
+
+    extension.send({ v: 1, type: "plugin.interaction.request", payload: openRequest })
+    extension.send({ v: 1, type: "plugin.interaction.request", payload: askedWhileAway })
+    await browser.waitFor("plugin.interaction.request")
+    await browser.waitFor("plugin.interaction.request")
+
+    extension.drop()
+    // The human answered one at the terminal meanwhile: the machine's cache
+    // no longer holds it, and its `closed` frame went nowhere.
+    const returning = await ctx.extension()
+    const ask = await returning.waitFor("plugin.listPending")
+    returning.send({
+      v: 1,
+      type: "plugin.listPending",
+      requestId: String(ask.requestId),
+      ok: true,
+      requests: [askedWhileAway],
+    })
+
+    const corrected = await browser.waitFor("plugin.interaction.pending")
+    expect(corrected).toMatchObject({ payload: { requests: [askedWhileAway] } })
+  })
+
+  withServer("nothing changed during the gap means no correction is broadcast", async (ctx) => {
+    const browser = await ctx.browser()
+    const extension = await ctx.extension()
+    await browser.waitFor("instance.joined")
+
+    extension.send({ v: 1, type: "plugin.interaction.request", payload: openRequest })
+    await browser.waitFor("plugin.interaction.request")
+
+    extension.drop()
+    const returning = await ctx.extension()
+    const ask = await returning.waitFor("plugin.listPending")
+    returning.send({
+      v: 1,
+      type: "plugin.listPending",
+      requestId: String(ask.requestId),
+      ok: true,
+      requests: [openRequest],
+    })
+    await Bun.sleep(50)
+
+    expect(browser.messages.some((message) => message.type === "plugin.interaction.pending")).toBe(false)
+  })
+
+  withServer("a browser asking listPending does not speak for the machine's reattach", async (ctx) => {
+    const browser = await ctx.browser()
+    const extension = await ctx.extension()
+    await browser.waitFor("instance.joined")
+
+    extension.send({ v: 1, type: "plugin.interaction.request", payload: openRequest })
+    await browser.waitFor("plugin.interaction.request")
+
+    extension.drop()
+    const returning = await ctx.extension()
+    const ask = await returning.waitFor("plugin.listPending")
+    const reattachId = String(ask.requestId)
+
+    // A browser's own ask arrives first; only the server's own request id may
+    // correct the set, so this answer is relayed and corrects nothing.
+    browser.send({ v: 1, type: "plugin.listPending", instanceId: "instance-1", requestId: "pending-browser" })
+    const browserAsk = await returning.waitFor("plugin.listPending")
+    returning.send({ v: 1, type: "plugin.listPending", requestId: String(browserAsk.requestId), ok: true, requests: [] })
+    expect(await browser.waitFor("plugin.listPending")).toMatchObject({ requestId: "pending-browser" })
+
+    returning.send({
+      v: 1,
+      type: "plugin.listPending",
+      requestId: reattachId,
+      ok: true,
+      requests: [askedWhileAway],
+    })
+    expect(await browser.waitFor("plugin.interaction.pending")).toMatchObject({
+      payload: { requests: [askedWhileAway] },
     })
   })
 })

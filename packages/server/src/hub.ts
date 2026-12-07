@@ -4,6 +4,8 @@ import {
   HISTORY_RING_MAX_BYTES,
   HISTORY_RING_MAX_RECORDS,
   PROTOCOL_VERSION,
+  interactionIdOf,
+  PLUGIN_LIST_PENDING_TYPE,
   type CommandFrame,
   type CompletionListEvent,
   type Cwd,
@@ -16,8 +18,11 @@ import {
   type InstanceStale,
   type InstanceUpdated,
   type InstanceView,
+  type InteractionRequestRecord,
   type Machine,
   type PluginEvent,
+  type PluginListPendingRelay,
+  type PluginListPendingReply,
   type PluginRelay,
   type RelayedRequest,
   type ResponseFrame,
@@ -73,6 +78,19 @@ export interface Hub {
    * the frame is not that answer, so the server can relay it onwards.
    */
   reconcile(instanceId: string, reply: HistoryPageReply | HistoryPageErrorReply): boolean
+  /**
+   * The answer to the open-set request the hub wrote after a reattach: anything
+   * opened during the gap is added, anything closed during the gap is dropped,
+   * and every subscriber gets the corrected set. False when the frame is not
+   * that answer.
+   */
+  reconcilePending(instanceId: string, reply: PluginListPendingReply): boolean
+  /**
+   * A browser's subscription to one instance: it wants that instance's frames,
+   * so it counts as a web client the machine is told about. A subscriber watches
+   * one instance at a time, and the returned function stops watching.
+   */
+  watch(instanceId: string, client: HubClient): () => void
   list(): TreeSnapshot
   subscribe(client: HubClient): () => void
   /** Fan a delta out to every subscribed web client. */
@@ -169,8 +187,12 @@ interface LiveInstance {
   /** Undefined while the socket is cut: nothing can be sent to the machine. */
   client: HubClient | undefined
   history: HistoryRing
+  /** The interactions this instance holds open, by id: what the browser paints. */
+  pending: Map<string, InteractionRequestRecord>
   /** The cursor request the reattaching socket still owes an answer to. */
   reconcileRequestId?: string
+  /** The open-set request the reattaching socket still owes an answer to. */
+  reconcilePendingRequestId?: string
   staleTimer?: ReturnType<typeof setTimeout>
   goneTimer?: ReturnType<typeof setTimeout>
 }
@@ -184,6 +206,13 @@ export function createHub(options: HubOptions = {}): Hub {
 
   const instances = new Map<string, LiveInstance>()
   const subscribers = new Set<HubClient>()
+  /**
+   * Which browsers watch which instance, outside the instance itself: a browser
+   * may subscribe before the machine arrives, and a watch must outlive a socket
+   * the server replaced. One browser watches one instance at a time.
+   */
+  const watchersByInstance = new Map<string, Set<HubClient>>()
+  const instanceByWatcher = new Map<HubClient, string>()
   /** One in-flight command per request id, so a response is not broadcast. */
   const pending = new Map<string, { instanceId: string; reply: HubClient }>()
   let sequence = 0
@@ -210,9 +239,28 @@ export function createHub(options: HubOptions = {}): Hub {
     model: null,
     cwd: instance.cwd,
     state: instance.state,
-    hasPendingInteraction: false,
+    hasPendingInteraction: instance.pending.size > 0,
     seq: instance.seq,
   })
+
+  /**
+   * Tell the machine how many browsers are watching it. The count is the whole
+   * presence vocabulary: the terminal draws a status line from it and a plugin
+   * asks `hasRemoteClient()`, so there is nothing else to send.
+   */
+  function announcePresence(instance: LiveInstance) {
+    const client = instance.client
+    if (!client) return
+    try {
+      client.send({
+        v: PROTOCOL_VERSION,
+        type: "presence.updated",
+        remoteClients: watchersByInstance.get(instance.instanceId)?.size ?? 0,
+      })
+    } catch {
+      // The socket is already gone; the drop path will notice.
+    }
+  }
 
   const clearTimers = (instance: LiveInstance) => {
     if (instance.staleTimer) clearTimeout(instance.staleTimer)
@@ -307,6 +355,8 @@ export function createHub(options: HubOptions = {}): Hub {
       }
       broadcast(frame)
       requestReconcile(existing)
+      requestPendingReconcile(existing)
+      announcePresence(existing)
       return { ok: true }
     }
 
@@ -319,6 +369,7 @@ export function createHub(options: HubOptions = {}): Hub {
       seq: nextSeq(),
       client,
       history: newRing(),
+      pending: new Map(),
     }
     instances.set(instance.instanceId, instance)
     armStaleTimer(instance)
@@ -331,6 +382,9 @@ export function createHub(options: HubOptions = {}): Hub {
       instance: view(instance),
     }
     broadcast(frame)
+    // A browser may have subscribed before this machine existed; it is already
+    // watching, so the terminal's status line must say so at once.
+    announcePresence(instance)
     return { ok: true }
   }
 
@@ -395,6 +449,111 @@ export function createHub(options: HubOptions = {}): Hub {
     const reconciled = snapshot(found.instanceId)
     if (reconciled) broadcast(reconciled)
     return true
+  }
+
+  /**
+   * A reattached instance's open set is only as fresh as its last frame before
+   * the cut. Ask the machine what it still holds, so a question asked during the
+   * gap can reach the browser and one answered at the terminal meanwhile stops
+   * being drawn. The extension answers from the cache of requests it has seen.
+   */
+  function requestPendingReconcile(instance: LiveInstance) {
+    const client = instance.client
+    if (!client) return
+
+    requestSequence += 1
+    const requestId = `reattach-pending-${requestSequence}`
+    instance.reconcilePendingRequestId = requestId
+    const request: PluginListPendingRelay = {
+      v: PROTOCOL_VERSION,
+      type: PLUGIN_LIST_PENDING_TYPE,
+      requestId,
+    }
+    try {
+      client.send(request)
+    } catch {
+      instance.reconcilePendingRequestId = undefined
+    }
+  }
+
+  /**
+   * The answer to the open-set request: the diff in both directions. A request
+   * the server did not hold was opened during the gap; one the machine no longer
+   * holds was closed during the gap. The corrected set is broadcast only when it
+   * actually changed, so a reattach with nothing in flight is silent.
+   */
+  function reconcilePending(instanceId: string, reply: PluginListPendingReply): boolean {
+    const found = instances.get(instanceId)
+    // Only the socket the hub asked can answer: a browser's own listPending may
+    // not masquerade as the machine's reattach diff.
+    if (!found || found.reconcilePendingRequestId !== reply.requestId) return false
+
+    found.reconcilePendingRequestId = undefined
+    if (!reply.ok) return true
+
+    const corrected = new Map<string, InteractionRequestRecord>()
+    for (const request of reply.requests) corrected.set(request.interactionId, request)
+
+    let changed = corrected.size !== found.pending.size
+    for (const interactionId of corrected.keys()) {
+      if (!found.pending.has(interactionId)) changed = true
+    }
+    found.pending = corrected
+    if (!changed) return true
+
+    // The tree entry says whether anything is open, so it is repainted too.
+    found.seq = nextSeq()
+    broadcast({
+      v: PROTOCOL_VERSION,
+      type: "instance.updated",
+      seq: found.seq,
+      instance: view(found),
+    })
+    broadcast({
+      v: PROTOCOL_VERSION,
+      type: "plugin.interaction.pending",
+      seq: nextSeq(),
+      instanceId: found.instanceId,
+      payload: { requests: [...corrected.values()] },
+    })
+    return true
+  }
+
+  /**
+   * One browser starts watching one instance, and stops watching the one it
+   * watched before: a web client paints a single transcript at a time, so its
+   * subscription moves rather than accumulating.
+   */
+  function watch(instanceId: string, client: HubClient): () => void {
+    const previous = instanceByWatcher.get(client)
+    if (previous === instanceId) return () => {}
+    if (previous !== undefined) unwatch(previous, client)
+
+    instanceByWatcher.set(client, instanceId)
+    const watchers = watchersByInstance.get(instanceId) ?? new Set<HubClient>()
+    watchers.add(client)
+    watchersByInstance.set(instanceId, watchers)
+
+    const instance = instances.get(instanceId)
+    if (instance) announcePresence(instance)
+
+    let stopped = false
+    return () => {
+      if (stopped) return
+      stopped = true
+      if (instanceByWatcher.get(client) !== instanceId) return
+      instanceByWatcher.delete(client)
+      unwatch(instanceId, client)
+    }
+  }
+
+  function unwatch(instanceId: string, client: HubClient) {
+    const watchers = watchersByInstance.get(instanceId)
+    if (!watchers || !watchers.delete(client)) return
+    if (watchers.size === 0) watchersByInstance.delete(instanceId)
+
+    const instance = instances.get(instanceId)
+    if (instance) announcePresence(instance)
   }
 
   /** The old binding is gone with its ring; the same socket joins a fresh one. */
@@ -519,6 +678,10 @@ export function createHub(options: HubOptions = {}): Hub {
     }
   }
 
+  /**
+   * First paint for one instance, served from the ring: what a browser that
+   * connects now can paint without asking the machine anything.
+   */
   function snapshot(instanceId: string): InstanceSnapshot | undefined {
     const instance = instances.get(instanceId)
     if (!instance) return undefined
@@ -543,10 +706,50 @@ export function createHub(options: HubOptions = {}): Hub {
     const instance = instances.get(instanceId)
     if (!instance) return false
 
+    observePending(instance, event)
     // The capability owns the payload; the frame's type is the only field the
     // server reads, so no schema here.
     broadcast({ ...event, seq: nextSeq(), instanceId } as unknown as ServerFrame)
     return true
+  }
+
+  /**
+   * Track the instance's open interactions from the frames the machine sends:
+   * this is the set a browser replaces its cards with after a reattach, and what
+   * `hasPendingInteraction` reports. A result frame answers one attempt and
+   * leaves the interaction open; only the plugin's close takes it away.
+   */
+  function observePending(instance: LiveInstance, event: PluginEvent) {
+    const interactionId = interactionIdOf(event.payload)
+    if (!interactionId) return
+
+    if (event.type === "plugin.interaction.request") {
+      if (instance.pending.has(interactionId)) return
+      const wasEmpty = instance.pending.size === 0
+      instance.pending.set(interactionId, event.payload as InteractionRequestRecord)
+      // The tree only carries whether anything is open, so the flag flipping is
+      // the one moment the entry has to be repainted.
+      if (wasEmpty) announcePendingFlag(instance)
+      return
+    }
+
+    if (event.type === "plugin.interaction.closed") {
+      if (instance.pending.delete(interactionId) && instance.pending.size === 0) {
+        announcePendingFlag(instance)
+      }
+    }
+  }
+
+  /** The tree's `hasPendingInteraction` changed: repaint the entry, once. */
+  function announcePendingFlag(instance: LiveInstance) {
+    instance.seq = nextSeq()
+    const frame: InstanceUpdated = {
+      v: PROTOCOL_VERSION,
+      type: "instance.updated",
+      seq: instance.seq,
+      instance: view(instance),
+    }
+    broadcast(frame)
   }
 
   function publishCompletion(instanceId: string, event: CompletionListEvent) {
@@ -631,6 +834,8 @@ export function createHub(options: HubOptions = {}): Hub {
     instances.clear()
     subscribers.clear()
     pending.clear()
+    watchersByInstance.clear()
+    instanceByWatcher.clear()
   }
 
   return {
@@ -640,6 +845,8 @@ export function createHub(options: HubOptions = {}): Hub {
     touch,
     rename,
     reconcile,
+    reconcilePending,
+    watch,
     list,
     subscribe,
     broadcast,

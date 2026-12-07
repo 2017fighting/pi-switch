@@ -12,6 +12,7 @@ import {
   instanceLeftSchema,
   instanceStaleSchema,
   instanceUpdatedSchema,
+  presenceEventSchema,
   protocolSupportsVersion,
   readFrame,
   treeSnapshotSchema,
@@ -136,5 +137,20 @@ describe("protocol negotiation", () => {
   test("a range excluding v1 is unsupported", () => {
     expect(protocolSupportsVersion({ min: 2, max: 2 })).toBe(false)
     expect(protocolSupportsVersion({ min: 0, max: 0 })).toBe(false)
+  })
+})
+
+describe("presence", () => {
+  test("the server tells an extension how many web clients are subscribed to it", () => {
+    expect(checkWrite(presenceEventSchema, { v: 1, type: "presence.updated", remoteClients: 2 })).toBe(true)
+    expect(checkWrite(presenceEventSchema, { v: 1, type: "presence.updated", remoteClients: 0 })).toBe(true)
+  })
+
+  test("presence is a count, never an identity", () => {
+    expect(checkWrite(presenceEventSchema, { v: 1, type: "presence.updated", remoteClients: -1 })).toBe(false)
+    expect(
+      checkWrite(presenceEventSchema, { v: 1, type: "presence.updated", remoteClients: 1.5 }),
+    ).toBe(false)
+    expect(checkWrite(presenceEventSchema, { v: 1, type: "presence.updated" })).toBe(false)
   })
 })
