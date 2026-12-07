@@ -85,7 +85,12 @@ export interface ExtensionPeer {
   announce(available: boolean): void
 }
 
-export function scriptedExtension(bus: ScriptedBus): ExtensionPeer {
+/**
+ * The extension side of the bus. `answersProbes: false` models a pi with no
+ * pi-switch extension at all: the peer still records what reached the bus, but
+ * nothing announces availability and nothing answers the SDK's probe.
+ */
+export function scriptedExtension(bus: ScriptedBus, options: { answersProbes?: boolean } = {}): ExtensionPeer {
   const peer: ExtensionPeer = {
     requests: [],
     results: [],
@@ -107,7 +112,7 @@ export function scriptedExtension(bus: ScriptedBus): ExtensionPeer {
     if (message.type === "result") peer.results.push(message.result as unknown as Record<string, unknown>)
     if (message.type === "closed") peer.closed.push(message.closed as unknown as Record<string, unknown>)
   })
-  bus.on("piswitch:probe", () => peer.announce(true))
+  if (options.answersProbes !== false) bus.on("piswitch:probe", () => peer.announce(true))
 
   return peer
 }
