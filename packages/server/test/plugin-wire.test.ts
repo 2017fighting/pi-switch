@@ -109,9 +109,10 @@ describe("server wire: the opaque plugin relay", () => {
     expect(pushed).toMatchObject({ type: "plugin.notify.shown", instanceId: "instance-1", payload })
   })
 
-  withServer("a browser's answer is relayed to the owning extension without the instance id", async (ctx) => {
+  withServer("a browser's answer is relayed to the owning extension only, without the instance id", async (ctx) => {
     const browser = await ctx.browser()
     const extension = await ctx.extension()
+    const other = await ctx.extension({ instanceId: "instance-2", name: "the-other-one" })
     await browser.waitFor("instance.joined")
 
     browser.send({
@@ -127,6 +128,8 @@ describe("server wire: the opaque plugin relay", () => {
       type: "plugin.interaction.answer",
       payload: { interactionId: "interaction-1", requestId: "attempt-1", answer: "yes" },
     })
+    await Bun.sleep(25)
+    expect(other.messages).toEqual([])
   })
 
   withServer("an answer for an instance this server does not hold fails fast", async (ctx) => {
@@ -152,11 +155,14 @@ describe("server wire: the opaque plugin relay", () => {
   withServer("listPending is answered by the extension's cache and routed back to the asking browser", async (ctx) => {
     const browser = await ctx.browser()
     const extension = await ctx.extension()
+    const other = await ctx.extension({ instanceId: "instance-2", name: "the-other-one" })
     await browser.waitFor("instance.joined")
 
     browser.send({ v: 1, type: "plugin.listPending", instanceId: "instance-1", requestId: "pending-1" })
     const relayed = await extension.waitFor("plugin.listPending")
     expect(relayed).toEqual({ v: 1, type: "plugin.listPending", requestId: "pending-1" })
+    await Bun.sleep(25)
+    expect(other.messages).toEqual([])
 
     extension.send({
       v: 1,
