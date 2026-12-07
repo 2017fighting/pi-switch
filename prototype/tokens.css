@@ -225,6 +225,20 @@ html {
   accent-color: var(--accent);
 }
 
+@supports not (scrollbar-color: auto) {
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
 @media (forced-colors: active) {
   :root {
     --bg-canvas: Canvas;

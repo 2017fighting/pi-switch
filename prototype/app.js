@@ -259,7 +259,7 @@
         .join("");
 
       return `
-        <section class="machine-group" aria-label="Machine ${escapeHtml(machine.name)}">
+        <div class="machine-group" role="group" aria-label="Machine ${escapeHtml(machine.name)}">
           <div class="machine-row">
             <span class="machine-name">
               <span aria-hidden="true">▣</span>
@@ -268,15 +268,31 @@
             <span class="muted">${escapeHtml(machine.meta)}</span>
           </div>
           ${cwdsHtml}
-        </section>
+        </div>
       `;
     }).join("");
   }
 
   function renderTree() {
     const rail = document.getElementById("tree-rail");
+    const main = document.getElementById("main-pane");
+    const wasOpen = rail.classList.contains("is-mobile-open");
     rail.classList.toggle("is-mobile-open", state.mobileTreeOpen);
+    if (state.mobileTreeOpen) {
+      rail.setAttribute("role", "dialog");
+      rail.setAttribute("aria-modal", "true");
+      main.inert = true;
+    } else {
+      rail.removeAttribute("role");
+      rail.removeAttribute("aria-modal");
+      main.inert = false;
+    }
     document.getElementById("tree-scroll").innerHTML = renderTreeMarkup(state.selectedInstanceId);
+    if (state.mobileTreeOpen && !wasOpen) {
+      document.getElementById("close-mobile-tree")?.focus();
+    } else if (!state.mobileTreeOpen && wasOpen) {
+      document.getElementById("open-mobile-tree")?.focus();
+    }
   }
 
   function renderHeader() {
@@ -313,17 +329,19 @@
   function buildSampleDiagramSvg() {
     return `
       <svg viewBox="0 0 640 280" role="img" aria-label="Captured frame size and throughput benchmark chart" xmlns="http://www.w3.org/2000/svg">
-        <rect width="640" height="280" rx="8" fill="#11151d"/>
-        <rect x="20" y="20" width="600" height="240" rx="6" fill="#171d28" stroke="#2d3748"/>
-        <text x="40" y="52" fill="#e2e8f0" font-family="monospace" font-size="14" font-weight="700">PiSwitch Wire Benchmark · 64 KiB chunk threshold</text>
-        <text x="40" y="74" fill="#94a3b8" font-family="monospace" font-size="11">p99 frame relay latency (ms) across 120 KB tool output</text>
-        <rect x="40" y="102" width="140" height="24" rx="4" fill="#3b82f6"/>
-        <text x="192" y="119" fill="#cbd5e1" font-family="monospace" font-size="12">Chunked (64 KiB) · 14.2 ms</text>
-        <rect x="40" y="142" width="380" height="24" rx="4" fill="#f59e0b"/>
-        <text x="432" y="159" fill="#cbd5e1" font-family="monospace" font-size="12">Unchunked · 48.6 ms</text>
-        <rect x="40" y="182" width="96" height="24" rx="4" fill="#10b981"/>
-        <text x="148" y="199" fill="#cbd5e1" font-family="monospace" font-size="12">Per-msg deflate · 9.8 ms</text>
-        <text x="40" y="240" fill="#64748b" font-family="monospace" font-size="11">Origin: macbook-pro · captured by extension screenshot tool</text>
+        <g aria-hidden="true">
+          <rect width="640" height="280" rx="8" fill="#11151d"/>
+          <rect x="20" y="20" width="600" height="240" rx="6" fill="#171d28" stroke="#2d3748"/>
+          <text x="40" y="52" fill="#e2e8f0" font-family="monospace" font-size="14" font-weight="700">PiSwitch Wire Benchmark · 64 KiB chunk threshold</text>
+          <text x="40" y="74" fill="#94a3b8" font-family="monospace" font-size="11">p99 frame relay latency (ms) across 120 KB tool output</text>
+          <rect x="40" y="102" width="140" height="24" rx="4" fill="#3b82f6"/>
+          <text x="192" y="119" fill="#cbd5e1" font-family="monospace" font-size="12">Chunked (64 KiB) · 14.2 ms</text>
+          <rect x="40" y="142" width="380" height="24" rx="4" fill="#f59e0b"/>
+          <text x="432" y="159" fill="#cbd5e1" font-family="monospace" font-size="12">Unchunked · 48.6 ms</text>
+          <rect x="40" y="182" width="96" height="24" rx="4" fill="#10b981"/>
+          <text x="148" y="199" fill="#cbd5e1" font-family="monospace" font-size="12">Per-msg deflate · 9.8 ms</text>
+          <text x="40" y="240" fill="#64748b" font-family="monospace" font-size="11">Origin: macbook-pro · captured by extension screenshot tool</text>
+        </g>
       </svg>
     `;
   }
@@ -387,7 +405,7 @@
           <span class="tool-status">✓ 142 lines · 18 ms</span>
         </summary>
         <div class="disclosure-body">
-          <pre><code>export const CHUNK_THRESHOLD_BYTES = 64 * 1024;
+          <pre role="region" aria-label="Read output for frames.ts" tabindex="0"><code>export const CHUNK_THRESHOLD_BYTES = 64 * 1024;
 export const MAX_FRAME_BYTES = 1024 * 1024; // 1 MiB hard ceiling</code></pre>
         </div>
       </details>
@@ -402,7 +420,7 @@ export const MAX_FRAME_BYTES = 1024 * 1024; // 1 MiB hard ceiling</code></pre>
           <span class="tool-status">✓ 14 passed · 312 ms</span>
         </summary>
         <div class="disclosure-body">
-          <pre><code>bun test v1.4.4
+          <pre role="region" aria-label="Bash test output" tabindex="0"><code>bun test v1.4.4
 ✓ wire > chunks frames above 64 KiB and reassembles in order [14ms]
 ✓ wire > pauses fan-out on backpressure and drops slow web client [42ms]
 ✓ wire > rejects browser upgrade with mismatched Origin [5ms]
@@ -432,7 +450,7 @@ ${state.toolFullLoaded ? "✓ wire > reconciles pending interactions after stale
           </p>
           <div class="code-block">
             <div class="code-block-head"><span>packages/protocol/src/frames.ts</span><span>TypeScript</span></div>
-            <pre><code>export interface TransportChunkFrame {
+            <pre role="region" aria-label="TypeScript snippet from frames.ts" tabindex="0"><code>export interface TransportChunkFrame {
   v: 1;
   type: "transport.chunk";
   chunkId: string;
@@ -637,7 +655,7 @@ ${state.toolFullLoaded ? "✓ wire > reconciles pending interactions after stale
               <span>Preview: tokens.css (scrollable)</span>
               <span>Option 1</span>
             </div>
-            <div class="ic-preview-scroll">
+            <div class="ic-preview-scroll" role="region" aria-label="Preview of tokens.css" tabindex="0">
               <pre><code>:root {
   color-scheme: light dark;
   --bg-canvas: light-dark(#f7f8fa, #0c0e12);
@@ -760,7 +778,7 @@ dialog.confirm:modal {
     }
 
     return `
-      <section class="interaction-card" aria-label="Plugin interaction card">
+      <div class="interaction-card" role="group" aria-label="Plugin interaction card">
         <div class="ic-head">
           <div class="ic-head-left">
             <span class="pill skill">ask-user-question</span>
@@ -776,7 +794,7 @@ dialog.confirm:modal {
           <span class="muted" style="font-size: 0.72rem;">First answer wins — terminal dialog closes automatically</span>
           <div class="composer-btns">${footerRight}</div>
         </div>
-      </section>
+      </div>
     `;
   }
 
@@ -1160,6 +1178,19 @@ dialog.confirm:modal {
         state.mobileTreeOpen = false;
         renderTree();
       }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.mobileTreeOpen) {
+        state.mobileTreeOpen = false;
+        renderTree();
+      }
+    });
+
+    window.addEventListener("storage", (e) => {
+      if (e.key !== "piswitch-proto-theme") return;
+      const next = e.newValue === "light" || e.newValue === "dark" ? e.newValue : "light dark";
+      setTheme(next);
     });
 
     document.getElementById("composer-wrap").addEventListener("input", (e) => {
