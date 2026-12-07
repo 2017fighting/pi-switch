@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem("piswitch-proto-theme");
+      if (saved === "light" || saved === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+  </script>
+  <title>PiSwitch Web Client Prototype | Issue #12</title>
+  <link rel="stylesheet" href="./tokens.css">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="proto-shell">
+    <!-- Prototype Review Toolbar -->
+    <header class="proto-toolbar">
+      <div class="proto-brand">
+        <span>PiSwitch</span>
+        <span class="proto-badge">Design Prototype · #12</span>
+      </div>
+
+      <div class="proto-controls">
+        <div class="segmented" role="group" aria-label="Prototype view mode">
+          <button type="button" data-view-btn="workspace" aria-pressed="true">Interactive Workspace</button>
+          <button type="button" data-view-btn="gallery" aria-pressed="false">All Mockups Gallery</button>
+          <button type="button" data-view-btn="decisions" aria-pressed="false">Decisions &amp; Library</button>
+        </div>
+
+        <div class="segmented" id="viewport-toggle-group" role="group" aria-label="Viewport size">
+          <button type="button" data-viewport-btn="desktop" aria-pressed="true">Desktop</button>
+          <button type="button" data-viewport-btn="mobile" aria-pressed="false">Mobile 375px</button>
+        </div>
+
+        <div class="segmented" role="group" aria-label="Color scheme">
+          <button type="button" data-theme-btn="light dark" aria-pressed="true">System</button>
+          <button type="button" data-theme-btn="light" aria-pressed="false">Light</button>
+          <button type="button" data-theme-btn="dark" aria-pressed="false">Dark</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Quick State Switcher for Interactive Workspace -->
+    <div class="proto-scenario-bar" id="scenario-bar">
+      <div class="proto-scenario-group">
+        <span class="proto-scenario-label">Instance:</span>
+        <button type="button" class="chip-btn" data-instance-select="inst-live-1" aria-pressed="true">Live (refactor-wire)</button>
+        <button type="button" class="chip-btn" data-instance-select="inst-stale-1" aria-pressed="false">Stale (auth-refactor)</button>
+        <button type="button" class="chip-btn" data-instance-select="inst-gone-1" aria-pressed="false">Gone (departing)</button>
+      </div>
+
+      <div class="proto-scenario-group">
+        <span class="proto-scenario-label">Composer Popup:</span>
+        <button type="button" class="chip-btn" data-popup-btn="slash" aria-pressed="false">/ commands</button>
+        <button type="button" class="chip-btn" data-popup-btn="at" aria-pressed="false">@ files</button>
+      </div>
+
+      <div class="proto-scenario-group">
+        <span class="proto-scenario-label">Interaction Card:</span>
+        <button type="button" class="chip-btn" data-shape-btn="single" aria-pressed="false">1. Single</button>
+        <button type="button" class="chip-btn" data-shape-btn="multi" aria-pressed="false">2. Multi</button>
+        <button type="button" class="chip-btn" data-shape-btn="preview" aria-pressed="true">3. Preview</button>
+        <button type="button" class="chip-btn" data-shape-btn="note" aria-pressed="false">4. Note+Err</button>
+        <button type="button" class="chip-btn" data-shape-btn="review" aria-pressed="false">5. Review</button>
+        <button type="button" class="chip-btn" data-shape-btn="none" aria-pressed="false">Hide</button>
+      </div>
+
+      <div class="proto-scenario-group">
+        <button type="button" class="chip-btn danger-outline" id="open-confirm-btn">Confirm Sheet (/quit)</button>
+      </div>
+    </div>
+
+    <!-- VIEW 1: Interactive Workspace -->
+    <div class="workspace-stage" id="view-workspace" data-viewport="desktop">
+      <div class="app-frame" id="app-frame">
+        <div class="app-shell">
+          <!-- Tree Rail (Desktop Sidebar / Mobile Drawer) -->
+          <aside class="tree-rail" id="tree-rail" aria-label="Instance tree">
+            <div class="tree-rail-inner">
+              <div class="tree-header">
+                <div class="tree-title">
+                  <span aria-hidden="true">⌘</span>
+                  <span>Instances</span>
+                  <span class="pill live">3 live</span>
+                </div>
+                <button type="button" class="tree-close-mobile" id="close-mobile-tree" aria-label="Close tree">✕</button>
+              </div>
+              <div class="tree-scroll" id="tree-scroll"></div>
+              <div class="tree-footer">
+                <span class="mono">ws://127.0.0.1:4190</span>
+                <span class="pill live">Connected</span>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Main Transcript + Interaction + Composer Pane -->
+          <main class="main-pane" id="main-pane">
+            <div class="ws-header" id="ws-header"></div>
+            <div class="transcript-scroll" id="transcript-scroll"></div>
+            <div id="bottom-stack">
+              <div class="interaction-dock" id="interaction-dock"></div>
+              <div class="composer-wrap" id="composer-wrap"></div>
+            </div>
+          </main>
+        </div>
+      </div>
+    </div>
+
+    <!-- VIEW 2: All Mockups Gallery (Desktop & 375px Mobile, Light & Dark) -->
+    <div id="view-gallery" hidden></div>
+
+    <!-- VIEW 3: Component Library Decision & Tokens -->
+    <div id="view-decisions" hidden></div>
+
+    <!-- Destructive Confirm Sheet (<dialog>) -->
+    <dialog class="confirm-dialog" id="confirm-dialog" closedby="any" aria-labelledby="confirm-title">
+      <div class="confirm-inner">
+        <div class="confirm-handle" aria-hidden="true"></div>
+        <h1 class="confirm-title" id="confirm-title">
+          <span aria-hidden="true">⚠</span>
+          <span>End terminal pi?</span>
+        </h1>
+        <p class="confirm-desc">
+          Running <code>/quit</code> will terminate the running <code>pi</code> process in your terminal.
+          The instance will leave the tree as <strong>gone</strong> and any in-memory server state will be discarded.
+        </p>
+        <div class="confirm-target-box" id="confirm-target-box">
+          macbook-pro · ~/clone/pi-switch · refactor-wire-frames
+        </div>
+        <form method="dialog" class="confirm-actions">
+          <button type="submit" class="btn" value="cancel" autofocus>Cancel</button>
+          <button type="submit" class="btn danger" value="quit">End terminal pi</button>
+        </form>
+      </div>
+    </dialog>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
