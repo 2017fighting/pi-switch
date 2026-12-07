@@ -7,7 +7,10 @@ export interface Peer {
   waitFor<T extends Envelope = Envelope>(type: string, timeoutMs?: number): Promise<T>
   readonly closed: Promise<{ code: number; reason: string }>
   send(frame: ExtensionFrame): void
+  /** A peer shutting down on purpose: close code 1000, so the server leaves immediately. */
   close(): void
+  /** A peer whose socket was cut: no status code, so the server holds the instance stale first. */
+  drop(): void
 }
 
 function frameText(data: unknown): string {
@@ -68,6 +71,12 @@ export function openPeer(url: string, headers: Record<string, string>): Promise<
         for (const piece of encodeChunked(frame)) socket.send(piece)
       },
       close() {
+        socket.close(1000, "peer_closed")
+      },
+      drop() {
+        // WHATWG close() without a code sends no status, which the server reports
+        // as 1005: indistinguishable from a cut connection, exactly the case the
+        // liveness state machine must not treat as a clean exit.
         socket.close()
       },
     }

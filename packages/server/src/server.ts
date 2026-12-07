@@ -41,6 +41,8 @@ import {
   type Envelope,
   type HelloExtension,
   type HelloRejected,
+  type HistoryPageErrorReply,
+  type HistoryPageReply,
   type HistoryRequest,
   type ProtocolRange,
   type RelayedRequest,
@@ -111,6 +113,16 @@ function isHistoryRequest(type: string): boolean {
 
 function isWebSocketUpgrade(request: Request): boolean {
   return request.headers.get("upgrade")?.toLowerCase() === "websocket"
+}
+
+/**
+ * The two codes a cut connection leaves behind: 1005 when the peer sent no
+ * status, 1006 when the transport failed. Every other code — 1000 for a clean
+ * exit and this server's own 44xx refusals — is a close the machine meant, and
+ * the instance goes at once.
+ */
+function isDropped(code: number): boolean {
+  return code === 1005 || code === 1006
 }
 
 function hasValidToken(request: Request, token: string): boolean {
@@ -263,14 +275,25 @@ export function startServer(options: ServerOptions): RunningServer {
         for (const [key, request] of pending) {
           if (request.requester === socket) pending.delete(key)
         }
-        if (socket.data.role === "extension" && socket.data.instanceId) {
-          hub.leave(socket.data.instanceId, reason || "socket_closed")
-          log("info", "instance.left", {
-            instanceId: socket.data.instanceId,
-            reason: reason || "socket_closed",
-            code,
-          })
+
+        const instanceId = socket.data.instanceId
+        const client = socket.data.client
+        if (socket.data.role !== "extension" || !instanceId || !client) return
+
+        if (isDropped(code)) {
+          // The machine did not say goodbye: it stays listed, read-only, until
+          // it comes back or the grace window runs out.
+          hub.drop(instanceId, client)
+          log("info", "instance.dropped", { instanceId, code })
+          return
         }
+
+        hub.leave(instanceId, reason || "socket_closed", client)
+        log("info", "instance.left", {
+          instanceId,
+          reason: reason || "socket_closed",
+          code,
+        })
       },
       drain(socket) {
         socket.data.transport?.notifyDrain()
@@ -648,11 +671,6 @@ export function startServer(options: ServerOptions): RunningServer {
     const instanceId = socket.data.instanceId
     if (!instanceId || typeof frame.requestId !== "string") return
 
-    const key = pendingKey(instanceId, frame.requestId)
-    const request = pending.get(key)
-    if (!request) return
-    pending.delete(key)
-
     const failed = frame.ok === false
     const schema =
       frame.type === "history.page"
@@ -663,6 +681,20 @@ export function startServer(options: ServerOptions): RunningServer {
           ? historyBlobErrorReplySchema
           : historyBlobReplySchema
     if (!checkRead(schema, frame)) return
+
+    // The hub writes one `history.page` of its own after a reattach; that answer
+    // is reconciled into the ring rather than relayed to a browser.
+    if (
+      frame.type === "history.page" &&
+      hub.reconcile(instanceId, frame as unknown as HistoryPageReply | HistoryPageErrorReply)
+    ) {
+      return
+    }
+
+    const key = pendingKey(instanceId, frame.requestId)
+    const request = pending.get(key)
+    if (!request) return
+    pending.delete(key)
 
     send(request.requester, { ...frame, instanceId } as unknown as ServerFrame)
   }

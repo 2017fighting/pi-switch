@@ -105,6 +105,48 @@ describe("first paint from the snapshot", () => {
   })
 })
 
+describe("catching up after a reconnect", () => {
+  test("the reconciled snapshot fills the gap and repeats nothing", () => {
+    const before = applySnapshot(
+      emptyTranscript,
+      snapshotOf({ records: [record("entry-1", "one"), record("entry-2", "two")] }),
+    )
+    // A record that raced in live before the socket was cut, already drawn.
+    const live = applySessionFrame(before, {
+      v: 1,
+      type: "session.message",
+      seq: 4,
+      instanceId: "instance-1",
+      record: record("entry-3", "three"),
+    })
+
+    // The server reconciled its ring and re-sent the whole first paint.
+    const reconciled = applySnapshot(live, {
+      ...snapshotOf({
+        seq: 9,
+        leafId: "entry-5",
+        entryCount: 5,
+        records: [
+          record("entry-1", "one"),
+          record("entry-2", "two"),
+          record("entry-3", "three"),
+          record("entry-4", "while away"),
+          record("entry-5", "caught up"),
+        ],
+      }),
+    })
+
+    expect(reconciled.items.map((item) => item.id)).toEqual([
+      "entry-1",
+      "entry-2",
+      "entry-3",
+      "entry-4",
+      "entry-5",
+    ])
+    expect(reconciled.history).toMatchObject({ leafId: "entry-5", entryCount: 5 })
+  })
+})
+
 describe("paging", () => {
   test("an older page is prepended and moves the cursor back", () => {
     const state = applyHistoryPage(applySnapshot(emptyTranscript, snapshotOf()), pageOf(), "older")
