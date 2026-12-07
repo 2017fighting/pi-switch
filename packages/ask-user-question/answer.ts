@@ -11,7 +11,7 @@
 
 import { type Static, Type } from "typebox";
 import { type ExternalAnswerOutcome, resolveExternalAnswer } from "./tool/external-answer.ts";
-import type { QuestionData, QuestionnaireResult, QuestionParams } from "./tool/types.ts";
+import type { QuestionData, QuestionParams } from "./tool/types.ts";
 
 /**
  * The renderer is matched on this exact `(kind, version)` pair. The version names
@@ -100,10 +100,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * single entry point both the SDK's `validate` and a renderer's pre-check use, so
  * a browser that pre-checks and a plugin that decides can never disagree.
  */
-export function readAnswer(
-	questions: readonly QuestionData[],
-	answer: unknown,
-): ExternalAnswerOutcome & { result?: QuestionnaireResult } {
+export function readAnswer(questions: readonly QuestionData[], answer: unknown): ExternalAnswerOutcome {
 	return resolveExternalAnswer(questions, isRecord(answer) ? answer : {});
 }
 

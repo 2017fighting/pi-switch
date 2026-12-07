@@ -26,6 +26,7 @@ function QuestionnaireCard({ request, waiting, rejection, submit }: InteractionR
   const question = questions[0]
   const [picked, setPicked] = useState<number | undefined>(undefined)
   const [text, setText] = useState("")
+  const [local, setLocal] = useState<string | undefined>(undefined)
 
   if (!question) {
     return (
@@ -37,7 +38,7 @@ function QuestionnaireCard({ request, waiting, rejection, submit }: InteractionR
           The plugin sent a questionnaire with no question. Reload the page, and if it persists report the plugin.
         </p>
         <div className="interaction-actions">
-          <button type="button" className="btn interaction-cancel" onClick={() => submit({ cancel: true })}>
+          <button type="button" className="btn interaction-cancel" disabled={waiting} onClick={() => submit({ cancel: true })}>
             Cancel
           </button>
         </div>
@@ -61,9 +62,7 @@ function QuestionnaireCard({ request, waiting, rejection, submit }: InteractionR
     return outcome.ok ? { ok: true, answer } : { ok: false, reason: outcome.reason }
   }
 
-  const [local, setLocal] = useState<string | undefined>(undefined)
   const ready = picked !== undefined || text.trim().length > 0
-  const blocked = waiting || !ready
 
   return (
     <article className="interaction questionnaire" data-kind={request.kind} data-version={request.version}>
@@ -138,7 +137,7 @@ function QuestionnaireCard({ request, waiting, rejection, submit }: InteractionR
           >
             Cancel
           </button>
-          <button type="submit" className="btn interaction-submit" disabled={blocked}>
+          <button type="submit" className="btn interaction-submit" disabled={waiting || !ready}>
             {waiting ? "Waiting for the plugin…" : "Submit answer"}
           </button>
         </div>

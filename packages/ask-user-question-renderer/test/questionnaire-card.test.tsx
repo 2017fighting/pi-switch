@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { readAnswer } from "@piswitch/ask-user-question/answer"
 import type { InteractionRequestRecord } from "@piswitch/protocol"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QuestionnaireCard, readQuestions, renderer } from "../src/index.tsx"
@@ -77,6 +78,31 @@ describe("the questionnaire card", () => {
     const html = render({ request: { ...request, payload: { questions: [] } } })
     expect(html).toContain("A questionnaire this build cannot read")
     expect(html).toContain("Cancel")
+  })
+
+  test("the answers this card builds are the ones the plugin's own gate accepts", () => {
+    const questions = [
+      {
+        question: "Which colour?",
+        header: "Colour",
+        multiSelect: false,
+        options: [
+          { label: "Red", description: "warm" },
+          { label: "Blue", description: "cool" },
+        ],
+      },
+    ]
+
+    const picked = readAnswer(questions, { answers: [{ questionIndex: 0, optionIndexes: [1] }] })
+    expect(picked).toMatchObject({ ok: true, result: { answers: [{ kind: "option", answer: "Blue" }] } })
+
+    const typed = readAnswer(questions, { answers: [{ questionIndex: 0, text: "teal" }] })
+    expect(typed).toMatchObject({ ok: true, result: { answers: [{ kind: "custom", answer: "teal" }] } })
+
+    expect(readAnswer(questions, { answers: [{ questionIndex: 0 }] })).toMatchObject({
+      ok: false,
+      code: "invalid_answer",
+    })
   })
 
   test("a question whose options are not a list reads as no question, not as a crash", () => {
