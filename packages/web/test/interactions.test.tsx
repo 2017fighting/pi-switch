@@ -106,6 +106,20 @@ describe("the interaction reducer", () => {
     expect(untouched[0]!.attempt).toEqual({ requestId: "attempt-1" })
   })
 
+  test("the first verdict on an attempt wins: a late duplicate changes nothing", () => {
+    const waiting = markAttempt(oneCard(), "interaction-1", "attempt-1")
+    const rejected = applyResult(waiting, {
+      interactionId: "interaction-1",
+      requestId: "attempt-1",
+      ok: false,
+      reason: "no",
+    })
+
+    expect(
+      applyResult(rejected, { interactionId: "interaction-1", requestId: "attempt-1", ok: true }),
+    ).toBe(rejected)
+  })
+
   test("a close is idempotent and ignores an id that is not open", () => {
     const opened = oneCard()
     const closed = applyClosed(opened, { interactionId: "interaction-1", resolution: "canceled" })
