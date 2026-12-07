@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { InteractionCards } from "../src/InteractionCard"
-import { interactionRenderers, rendererFor, type InteractionRenderer } from "../src/interactions"
+import { rendererFor, type InteractionRenderer } from "../src/interactions"
 import { registerRenderers } from "../src/renderers"
 
 describe("the shipped renderer registry", () => {
@@ -18,12 +18,13 @@ describe("the shipped renderer registry", () => {
     expect(rendererFor("some-other-plugin:confirm", 1)).toBeUndefined()
   })
 
-  test("registering is additive and idempotent per kind, so an import cannot duplicate a card", () => {
+  test("registering is additive, and a pair is claimed once, so an import cannot duplicate a card", () => {
     const registry: InteractionRenderer[] = []
     const one: InteractionRenderer = { kind: "a:one", version: 1, Component: () => null }
-    registerRenderers([one], registry)
-    expect(registry).toEqual([one])
-    expect(interactionRenderers.length).toBeGreaterThan(0)
+    const sameAgain: InteractionRenderer = { kind: "a:one", version: 1, Component: () => null }
+    const newer: InteractionRenderer = { kind: "a:one", version: 2, Component: () => null }
+    registerRenderers([one, one, sameAgain, newer], registry)
+    expect(registry).toEqual([one, newer])
   })
 })
 
