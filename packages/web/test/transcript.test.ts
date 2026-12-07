@@ -259,3 +259,13 @@ describe("tool summaries", () => {
     expect(toolSummary({})).toBe("")
   })
 })
+
+describe("the live queue", () => {
+  test("session.queue replaces both lists", () => {
+    const state = feed([
+      { v: 1, type: "session.queue", seq: 1, instanceId: "i", steering: ["left a bit"], followUp: ["then this"] },
+      { v: 1, type: "session.queue", seq: 2, instanceId: "i", steering: [], followUp: ["then this"] },
+    ])
+    expect(state.queue).toEqual({ steering: [], followUp: ["then this"] })
+  })
+})

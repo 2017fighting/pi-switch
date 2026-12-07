@@ -3,6 +3,8 @@ import {
   PROTOCOL_VERSION,
   PROTOCOL_CLOSE_CODE,
   checkRead,
+  cmdAbortRequestSchema,
+  cmdPromptRequestSchema,
   encodeFrame,
   helloExtensionSchema,
   helloWebSchema,
@@ -10,11 +12,22 @@ import {
   protocolRangeSchema,
   protocolSupportsVersion,
   readFrame,
+  resAbortEventSchema,
+  resErrorEventSchema,
+  resPromptEventSchema,
   sessionEventSchemaFor,
+  type CmdAbort,
+  type CmdAbortRequest,
+  type CmdPrompt,
+  type CmdPromptRequest,
+  type CommandFrame,
   type Envelope,
   type HelloExtension,
   type HelloRejected,
   type ProtocolRange,
+  type ResAbortEvent,
+  type ResErrorEvent,
+  type ResPromptEvent,
   type ServerFrame,
   type SessionEvent,
 } from "@piswitch/protocol"
@@ -50,6 +63,7 @@ interface SocketData {
   role: "extension" | "web"
   hello: boolean
   instanceId?: string
+  client?: HubClient
   unsubscribe?: () => void
 }
 
@@ -198,7 +212,7 @@ export function startServer(options: ServerOptions): RunningServer {
     },
   })
 
-  function send(socket: Bun.ServerWebSocket<SocketData>, frame: ServerFrame) {
+  function send(socket: Bun.ServerWebSocket<SocketData>, frame: ServerFrame | CommandFrame) {
     try {
       socket.send(encodeFrame(frame))
     } catch {
@@ -252,6 +266,7 @@ export function startServer(options: ServerOptions): RunningServer {
 
       socket.data.hello = true
       socket.data.instanceId = hello.instanceId
+      socket.data.client = client
       log("info", "instance.joined", {
         instanceId: hello.instanceId,
         machineId: hello.machine.id,
@@ -278,12 +293,93 @@ export function startServer(options: ServerOptions): RunningServer {
       }
       const snapshot = hub.list()
       socket.data.hello = true
+      socket.data.client = client
       socket.data.unsubscribe = hub.subscribe(client)
       send(socket, snapshot)
       return
     }
 
     socket.close(4400, "invalid_hello")
+  }
+
+  function rejectVanishedInstance(
+    socket: Bun.ServerWebSocket<SocketData>,
+    instanceId: string,
+    requestId: string,
+  ) {
+    send(socket, {
+      v: 1,
+      type: "res.error",
+      instanceId,
+      requestId,
+      code: "instance_not_found",
+    })
+  }
+
+  /** A browser command is relayed to the instance's extension socket, stripped of the id. */
+  function handleWebCommand(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
+    const reply = socket.data.client
+    if (!reply) return
+
+    if (frame.type === "cmd.prompt") {
+      if (!checkRead(cmdPromptRequestSchema, frame)) return
+      const request = frame as unknown as CmdPromptRequest
+      const command: CmdPrompt = {
+        v: 1,
+        type: "cmd.prompt",
+        requestId: request.requestId,
+        text: request.text,
+        expand: true,
+        ...(request.attachments ? { attachments: request.attachments } : {}),
+        ...(request.streamingBehavior ? { streamingBehavior: request.streamingBehavior } : {}),
+      }
+      if (!hub.command(request.instanceId, command, reply)) {
+        rejectVanishedInstance(socket, request.instanceId, request.requestId)
+      }
+      return
+    }
+
+    if (frame.type === "cmd.abort") {
+      if (!checkRead(cmdAbortRequestSchema, frame)) return
+      const request = frame as unknown as CmdAbortRequest
+      const command: CmdAbort = { v: 1, type: "cmd.abort", requestId: request.requestId }
+      if (!hub.command(request.instanceId, command, reply)) {
+        rejectVanishedInstance(socket, request.instanceId, request.requestId)
+      }
+    }
+  }
+
+  /** An extension answer is stamped with its instance and routed to the asking browser. */
+  function handleExtensionResponse(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
+    const instanceId = socket.data.instanceId
+    if (!instanceId) return
+
+    if (frame.type === "res.prompt") {
+      if (!checkRead(resPromptEventSchema, frame)) return
+      const event = frame as unknown as ResPromptEvent
+      hub.respond({
+        v: 1,
+        type: "res.prompt",
+        instanceId,
+        requestId: event.requestId,
+        ok: true,
+        disposition: event.disposition,
+      })
+      return
+    }
+
+    if (frame.type === "res.abort") {
+      if (!checkRead(resAbortEventSchema, frame)) return
+      const event = frame as unknown as ResAbortEvent
+      hub.respond({ v: 1, type: "res.abort", instanceId, requestId: event.requestId, ok: event.ok })
+      return
+    }
+
+    if (frame.type === "res.error") {
+      if (!checkRead(resErrorEventSchema, frame)) return
+      const event = frame as unknown as ResErrorEvent
+      hub.respond({ v: 1, type: "res.error", instanceId, requestId: event.requestId, code: event.code })
+    }
   }
 
   function handleFrame(socket: Bun.ServerWebSocket<SocketData>, message: string | Buffer) {
@@ -327,6 +423,16 @@ export function startServer(options: ServerOptions): RunningServer {
       if (schema && checkRead(schema, frame)) {
         hub.publish(socket.data.instanceId, frame as unknown as SessionEvent)
       }
+      return
+    }
+
+    if (frame.type.startsWith("cmd.") && socket.data.role === "web") {
+      handleWebCommand(socket, frame)
+      return
+    }
+
+    if (frame.type.startsWith("res.") && socket.data.role === "extension") {
+      handleExtensionResponse(socket, frame)
       return
     }
 

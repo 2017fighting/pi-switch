@@ -30,15 +30,22 @@ export type TranscriptItem =
       errorMessage?: string
     }
 
+export interface TranscriptQueue {
+  steering: string[]
+  followUp: string[]
+}
+
 export interface TranscriptState {
   items: TranscriptItem[]
   /** The assistant turn being streamed right now, before its record arrives. */
   streaming?: StreamingTurn
   run: "idle" | "running"
   thinkingLevel?: string
+  /** What the extension queued into the active run, live from `session.queue`. */
+  queue: TranscriptQueue
 }
 
-export const emptyTranscript: TranscriptState = { items: [], run: "idle" }
+export const emptyTranscript: TranscriptState = { items: [], run: "idle", queue: { steering: [], followUp: [] } }
 
 function append(state: TranscriptState, item: TranscriptItem): TranscriptState {
   const items = [...state.items, item]
@@ -155,11 +162,7 @@ function applyCompactionFrame(
   return append(state, notice)
 }
 
-/**
- * Apply one projected session frame. Frames the transcript does not draw leave
- * it untouched, including `session.queue`, which #15 renders once it has a
- * live source.
- */
+/** Apply one projected session frame. Frames the transcript does not draw leave it untouched. */
 export function applySessionFrame(state: TranscriptState, frame: SessionFrame): TranscriptState {
   switch (frame.type) {
     case "session.message_delta": {
@@ -187,6 +190,9 @@ export function applySessionFrame(state: TranscriptState, frame: SessionFrame): 
 
     case "session.thinking_level":
       return { ...state, thinkingLevel: frame.level }
+
+    case "session.queue":
+      return { ...state, queue: { steering: [...frame.steering], followUp: [...frame.followUp] } }
 
     default:
       return state

@@ -285,3 +285,14 @@ describe("compaction, queue and thinking level", () => {
     })
   })
 })
+
+describe("origin in the projection", () => {
+  test("a web-sent user message carries the web origin", () => {
+    const record = projectMessage(
+      { role: "user", content: "from the browser", timestamp: 1 },
+      1,
+      { origin: "web" },
+    )
+    expect(record).toMatchObject({ role: "user", origin: "web" })
+  })
+})

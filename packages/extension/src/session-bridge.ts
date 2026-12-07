@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION, type SessionEvent } from "@piswitch/protocol"
+import { PROTOCOL_VERSION, type RecordOrigin, type SessionEvent } from "@piswitch/protocol"
 import {
   projectCompaction,
   projectDelta,
@@ -27,7 +27,7 @@ import {
  */
 export type ProjectablePiEvent =
   | { type: "message_update"; assistantMessageEvent: DeltaEvent }
-  | { type: "message_end"; message: MessageLike }
+  | { type: "message_end"; message: MessageLike; origin?: RecordOrigin }
   | ToolEvent
   | { type: "agent_start" }
   | { type: "agent_end" }
@@ -76,7 +76,9 @@ export class SessionBridge {
       }
 
       case "message_end": {
-        const record = projectMessage(event.message)
+        const record = projectMessage(event.message, undefined, {
+          ...(event.origin ? { origin: event.origin } : {}),
+        })
         if (!record) return false
         this.#send({ v: PROTOCOL_VERSION, type: "session.message", record })
         return true

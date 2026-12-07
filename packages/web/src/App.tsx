@@ -1,5 +1,16 @@
-import { encodeFrame, readFrame, type InstanceView, type ServerFrame, type SessionFrame } from "@piswitch/protocol"
-import { useEffect, useState } from "react"
+import {
+  encodeFrame,
+  readFrame,
+  type InstanceView,
+  type ResAbort,
+  type ResError,
+  type ResPrompt,
+  type ServerFrame,
+  type SessionFrame,
+} from "@piswitch/protocol"
+import { useEffect, useRef, useState } from "react"
+import type { ComposerNotice } from "./ComposerView"
+import { abortRequest, commandErrorLabel, dispositionLabel, promptRequest, type ComposerAction } from "./composer"
 import { TranscriptPane } from "./TranscriptPane"
 import { applyFrame, emptyTree, findInstance, instanceCount, type TreeState } from "./tree"
 import { applySessionFrame, emptyTranscript, type TranscriptState } from "./transcript"
@@ -21,14 +32,21 @@ function isSessionFrame(type: string): boolean {
   return type.startsWith("session.")
 }
 
+function isResponseFrame(type: string): boolean {
+  return type.startsWith("res.")
+}
+
 export function App() {
   const [tree, setTree] = useState<TreeState>(emptyTree)
   const [transcripts, setTranscripts] = useState<Record<string, TranscriptState>>({})
   const [selected, setSelected] = useState<string | undefined>(undefined)
   const [connection, setConnection] = useState<ConnectionState>("connecting")
+  const [notices, setNotices] = useState<Record<string, ComposerNotice>>({})
+  const socketRef = useRef<WebSocket | undefined>(undefined)
 
   useEffect(() => {
     const socket = new WebSocket(socketUrl())
+    socketRef.current = socket
 
     socket.onopen = () => {
       setConnection("open")
@@ -46,6 +64,29 @@ export function App() {
       if (typeof event.data !== "string") return
       const read = readFrame(event.data)
       if (!read.ok) return
+
+      if (isResponseFrame(read.frame.type)) {
+        if (read.frame.type === "res.prompt") {
+          const response = read.frame as unknown as ResPrompt
+          setNotices((current) => ({
+            ...current,
+            [response.instanceId]: { tone: "info", text: dispositionLabel(response.disposition) },
+          }))
+        } else if (read.frame.type === "res.abort") {
+          const response = read.frame as unknown as ResAbort
+          setNotices((current) => ({
+            ...current,
+            [response.instanceId]: { tone: response.ok ? "info" : "error", text: response.ok ? "Aborted" : "Abort failed" },
+          }))
+        } else if (read.frame.type === "res.error") {
+          const response = read.frame as unknown as ResError
+          setNotices((current) => ({
+            ...current,
+            [response.instanceId]: { tone: "error", text: commandErrorLabel(response.code) },
+          }))
+        }
+        return
+      }
 
       if (isSessionFrame(read.frame.type)) {
         const frame = read.frame as unknown as SessionFrame
@@ -73,12 +114,30 @@ export function App() {
     }
 
     return () => {
+      socketRef.current = undefined
       socket.close()
     }
   }, [])
 
   const count = instanceCount(tree)
   const instance: InstanceView | undefined = selected ? findInstance(tree, selected) : undefined
+
+  const sendPrompt = (action: ComposerAction, text: string) => {
+    const socket = socketRef.current
+    if (!socket || !instance) return
+    const requestId = crypto.randomUUID()
+    socket.send(encodeFrame(promptRequest(instance.instanceId, requestId, text, action)))
+    setNotices((current) => ({
+      ...current,
+      [instance.instanceId]: { tone: "info", text: "Sending…" },
+    }))
+  }
+
+  const abortRun = () => {
+    const socket = socketRef.current
+    if (!socket || !instance) return
+    socket.send(encodeFrame(abortRequest(instance.instanceId, crypto.randomUUID())))
+  }
 
   return (
     <div className="app">
@@ -103,6 +162,9 @@ export function App() {
             instance={instance}
             transcript={transcripts[instance.instanceId] ?? emptyTranscript}
             onClose={() => setSelected(undefined)}
+            onPrompt={sendPrompt}
+            onAbort={abortRun}
+            {...(notices[instance.instanceId] ? { composerNotice: notices[instance.instanceId] } : {})}
           />
         ) : count === 0 ? (
           <section className="empty" aria-live="polite">
