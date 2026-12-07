@@ -39,6 +39,12 @@ describe("the tabs", () => {
     ])
   })
 
+  test("a form built for another questionnaire still records what is typed", () => {
+    const form = pickOption(emptyForm(0), 2, 1)
+    expect(draftAt(form, 2)).toEqual({ optionIndexes: [1], text: "", note: "" })
+    expect(draftAt(form, 1)).toEqual({ optionIndexes: [], text: "", note: "" })
+  })
+
   test("a tab lands on its question or on the review step, never past it", () => {
     const form = emptyForm(questions.length)
     expect(openTab(form, 2, questions.length).tab).toBe(2)

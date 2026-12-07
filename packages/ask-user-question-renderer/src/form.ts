@@ -67,7 +67,11 @@ const headerOf = (question: QuestionnaireQuestion, questionIndex: number): strin
   question.header.length > 0 ? question.header : `Q${questionIndex + 1}`
 
 function withDraft(form: QuestionnaireForm, questionIndex: number, draft: QuestionDraft): QuestionnaireForm {
-  const drafts = form.drafts.map((existing, index) => (index === questionIndex ? draft : existing))
+  // Grown, never assumed: a card that outlived its request — a reattach can hand it
+  // a longer questionnaire — still records what is typed into the new questions.
+  const drafts = [...form.drafts]
+  while (drafts.length <= questionIndex) drafts.push(blankDraft())
+  drafts[questionIndex] = draft
   return { ...form, drafts }
 }
 
