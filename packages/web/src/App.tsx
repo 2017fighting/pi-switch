@@ -75,6 +75,9 @@ import {
   type InteractionOutcome,
   type InteractionState,
 } from "./interactions"
+// Registers the shipped renderers as a side effect of loading the app: after this
+// import, a question from a plugin with a renderer draws with it.
+import "./renderers"
 import { applyFrame, emptyTree, findInstance, instanceCount, type TreeState } from "./tree"
 import {
   applyBlob,

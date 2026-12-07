@@ -9,10 +9,14 @@
   "dependencies": {
     "@piswitch/protocol": "workspace:*",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "@piswitch/ask-user-question-renderer": "workspace:*"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.0.0",
     "vite": "^7.0.0"
+  },
+  "exports": {
+    "./interactions": "./src/interactions.ts"
   }
 }

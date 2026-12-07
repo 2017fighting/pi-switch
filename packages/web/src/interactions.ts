@@ -32,13 +32,20 @@ export interface InteractionRendererProps {
 export interface InteractionRenderer {
   kind: string
   version: number
+  /**
+   * The payload shape the renderer was written for, as a TypeBox schema, and the
+   * answer shape it produces. Neither is enforced by the relay: a schema is how
+   * the renderer says what it reads and writes, so a payload it was not written
+   * for falls through to the generic card.
+   */
+  schema?: object
+  answerSchema?: object
   Component: ComponentType<InteractionRendererProps>
 }
 
 /**
- * The renderers the web app ships. Empty in v1: every interaction falls back to
- * the generic card, so nothing is ever invisible. A renderer package exports a
- * `renderers` array and the app imports it statically.
+ * The renderers the web app ships, registered statically by `renderers.ts`. A
+ * kind with no entry falls back to the generic card, so nothing is ever invisible.
  */
 export const interactionRenderers: InteractionRenderer[] = []
 
