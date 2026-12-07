@@ -1,9 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import type { Envelope } from "@piswitch/protocol"
 import { startServer, type RunningServer } from "@piswitch/server"
 import { openPeer, type Peer } from "../../server/test/helpers"
 import { ExtensionConnection, extensionSocketUrl } from "../src/connection"
 
 const TOKEN = "{{SECRET_q7m2v4x8}}"
+
+async function waitUntil(condition: () => boolean, description: string, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`)
+    await Bun.sleep(5)
+  }
+}
 
 let server: RunningServer | undefined
 let browser: Peer | undefined
@@ -110,6 +119,109 @@ describe("extension connection", () => {
     const results = await browser.waitFor("completion.results")
     expect(relayed).toEqual(["completion.query"])
     expect(results).toMatchObject({ instanceId: "completion-instance", requestId: "q1" })
+  })
+
+  test("a cut socket dials again with the same instance id and resumes heartbeats", async () => {
+    interface Accepted {
+      close(code?: number, reason?: string): void
+    }
+    const hellos: Envelope[] = []
+    const heartbeats: number[] = []
+    const accepted: Accepted[] = []
+
+    // A server stand-in, so the test can cut the socket the way a network does.
+    const double = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request, bunServer) {
+        if (bunServer.upgrade(request, { data: {} })) return
+        return new Response("Expected WebSocket", { status: 426 })
+      },
+      websocket: {
+        open(socket) {
+          accepted.push(socket)
+        },
+        message(_socket, message) {
+          const frame = JSON.parse(String(message)) as Envelope
+          if (frame.type === "hello") hellos.push(frame)
+          if (frame.type === "heartbeat") heartbeats.push(Date.now())
+        },
+        close() {},
+      },
+    })
+
+    try {
+      connection = new ExtensionConnection({
+        server: `ws://127.0.0.1:${double.port}`,
+        token: TOKEN,
+        reconnectMs: 20,
+        heartbeatMs: 20,
+        hello: {
+          instanceId: "reconnect-instance",
+          machine: { id: "machine-1", name: "workstation" },
+          cwd: { path: "/home/dev/project", label: "~/project" },
+          name: "reconnect",
+        },
+      })
+      connection.start()
+      await waitUntil(() => hellos.length === 1, "the first hello")
+      expect(hellos[0]).toMatchObject({ role: "extension", instanceId: "reconnect-instance" })
+
+      // The server goes away without a goodbye; the extension must not vanish.
+      accepted[0].close(1001, "going_away")
+
+      await waitUntil(() => hellos.length === 2, "the reconnected hello")
+      expect(hellos[1]).toMatchObject({ role: "extension", instanceId: "reconnect-instance" })
+
+      const before = heartbeats.length
+      await waitUntil(() => heartbeats.length > before, "a heartbeat on the new socket")
+
+      connection.close("test_done")
+      await Bun.sleep(60)
+      expect(hellos).toHaveLength(2)
+    } finally {
+      await double.stop(true)
+    }
+  })
+
+  test("a server that refuses the protocol is never retried", async () => {
+    let hellos = 0
+    const double = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request, bunServer) {
+        if (bunServer.upgrade(request, { data: {} })) return
+        return new Response("Expected WebSocket", { status: 426 })
+      },
+      websocket: {
+        open(socket) {
+          socket.close(4406, "protocol_unsupported")
+        },
+        message() {
+          hellos += 1
+        },
+        close() {},
+      },
+    })
+
+    try {
+      connection = new ExtensionConnection({
+        server: `ws://127.0.0.1:${double.port}`,
+        token: TOKEN,
+        reconnectMs: 20,
+        hello: {
+          instanceId: "refused-instance",
+          machine: { id: "machine-1", name: "workstation" },
+          cwd: { path: "/home/dev/project", label: "~/project" },
+          name: "refused",
+        },
+      })
+      connection.start()
+      await Bun.sleep(100)
+      expect(hellos).toBe(0)
+    } finally {
+      await double.stop(true)
+    }
   })
 
   test("heartbeats keep the instance live past the stale window", async () => {
