@@ -47,6 +47,20 @@ describe("the `./answer` subpath", () => {
     expect(readAnswer(questions, "not an object")).toMatchObject({ ok: false, code: "invalid_payload" })
   })
 
+  test("notes and the global note ride the same answer shape the terminal produces", () => {
+    const outcome = readAnswer(questions, {
+      answers: [{ questionIndex: 0, optionIndexes: [0], notes: "  as in the logo  " }],
+      globalNote: "ship it",
+    })
+    expect(outcome).toMatchObject({
+      ok: true,
+      result: {
+        answers: [{ questionIndex: 0, kind: "option", answer: "Red", notes: "as in the logo" }],
+        globalNote: "ship it",
+      },
+    })
+  })
+
   /**
    * Browser-safe is a property of the emitted bundle, not of the source: type-only
    * imports are erased by the bundler, and only what survives could reach a
