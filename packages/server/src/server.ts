@@ -649,7 +649,7 @@ export function startServer(options: ServerOptions): RunningServer {
     // is reconciled into the ring rather than relayed to a browser.
     if (
       frame.type === "history.page" &&
-      hub.reconcile(frame as unknown as HistoryPageReply | HistoryPageErrorReply)
+      hub.reconcile(instanceId, frame as unknown as HistoryPageReply | HistoryPageErrorReply)
     ) {
       return
     }

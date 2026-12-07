@@ -70,7 +70,7 @@ export interface Hub {
    * The answer to the cursor request the hub wrote after a reattach. False when
    * the frame is not that answer, so the server can relay it onwards.
    */
-  reconcile(frame: HistoryPageReply | HistoryPageErrorReply): boolean
+  reconcile(instanceId: string, reply: HistoryPageReply | HistoryPageErrorReply): boolean
   list(): TreeSnapshot
   subscribe(client: HubClient): () => void
   /** Fan a delta out to every subscribed web client. */
@@ -362,15 +362,11 @@ export function createHub(options: HubOptions = {}): Hub {
    * the reconciled first paint. A cursor the session never had means the id is a
    * new binding, so the instance leaves and joins in its place.
    */
-  function reconcile(reply: HistoryPageReply | HistoryPageErrorReply): boolean {
-    let found: LiveInstance | undefined
-    for (const instance of instances.values()) {
-      if (instance.reconcileRequestId === reply.requestId) {
-        found = instance
-        break
-      }
-    }
-    if (!found) return false
+  function reconcile(instanceId: string, reply: HistoryPageReply | HistoryPageErrorReply): boolean {
+    const found = instances.get(instanceId)
+    // Only the socket the hub asked can answer: a browser's own request id is not
+    // allowed to masquerade as the reattach cursor.
+    if (!found || found.reconcileRequestId !== reply.requestId) return false
 
     found.reconcileRequestId = undefined
     if ("code" in reply) {
