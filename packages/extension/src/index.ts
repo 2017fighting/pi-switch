@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto"
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
-import { PROTOCOL_VERSION } from "@piswitch/protocol"
+import { PROTOCOL_VERSION, type Envelope } from "@piswitch/protocol"
 import { CommandBridge } from "./commands"
 import { ExtensionConnection } from "./connection"
 import { configFile, loadOrCreateConfig, resolveToken } from "./config"
 import { HistoryBridge, committedEntryId, headEvent } from "./history"
 import { cwdDescriptor, defaultInstanceName } from "./identity"
+import { InteractionBridge } from "./interaction"
 import { SessionBridge } from "./session-bridge"
 
 function note(message: string): void {
@@ -49,15 +50,18 @@ export default function piSwitch(pi: ExtensionAPI) {
   let bridge: SessionBridge | undefined
   let commands: CommandBridge | undefined
   let history: HistoryBridge | undefined
+  let interactions: InteractionBridge | undefined
   /** The live context of the bound session: where `history.page` reads from. */
   let sessionContext: ExtensionContext | undefined
 
   const closeConnection = (reason: string) => {
+    interactions?.handleSessionShutdown()
     connection?.close(reason)
     connection = undefined
     bridge = undefined
     commands = undefined
     history = undefined
+    interactions = undefined
   }
 
   const announceName = (ctx: ExtensionContext, name: string | undefined) => {
@@ -128,7 +132,13 @@ export default function piSwitch(pi: ExtensionAPI) {
       onCommand: (frame) => commands?.handleFrame(frame),
       onLog: note,
       onOpen: () => announceHead(ctx),
-      onRequest: (frame) => history?.handle(frame),
+      onRequest: (frame: Envelope) => {
+        if (frame.type === "plugin.listPending") {
+          interactions?.handleListPending(frame, String(frame.requestId))
+          return
+        }
+        history?.handle(frame)
+      },
     })
     try {
       established.start()
@@ -155,6 +165,11 @@ export default function piSwitch(pi: ExtensionAPI) {
       read: () => sessionContext?.sessionManager,
       send: (reply) => established.reply(reply),
     })
+    interactions = new InteractionBridge({
+      events: pi.events,
+      send: (frame) => established.sendFrame(frame),
+    })
+    interactions.handleSessionStart()
   })
 
   pi.on("session_info_changed", (event, ctx) => {

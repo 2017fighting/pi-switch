@@ -100,7 +100,11 @@ export class ExtensionConnection {
         this.#options.onCommand?.(read.frame)
         return
       }
-      if (read.frame.type === "history.page" || read.frame.type === "history.blob.get") {
+      if (
+        read.frame.type === "history.page" ||
+        read.frame.type === "history.blob.get" ||
+        read.frame.type === "plugin.listPending"
+      ) {
         this.#options.onRequest?.(read.frame)
       }
     }
