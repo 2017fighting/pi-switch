@@ -41,11 +41,16 @@ export interface ExtensionConnectionOptions {
   reconnectMs?: number
   /** A command the server relayed to this instance's socket. */
   onCommand?: (frame: Envelope) => void
+  /**
+   * A plugin frame the server relayed onto this socket: a browser's answer or
+   * cancel. The capability that owns it decides what the frame means.
+   */
+  onPlugin?: (frame: Envelope) => void
   onLog?: (message: string) => void
   /**
    * A request the server relayed onto this socket (`history.page`,
-   * `history.blob.get`, `completion.list`, `completion.query`). Answer it with
-   * `reply` or `sendFrame`.
+   * `history.blob.get`, `completion.list`, `completion.query`,
+   * `plugin.listPending`). Answer it with `reply` or `sendFrame`.
    */
   onRequest?: (frame: Envelope) => void
   /** The hello is on the wire, so the first frames may follow it. */
@@ -149,6 +154,12 @@ export class ExtensionConnection {
       }
       if (read.frame.type.startsWith("cmd.")) {
         this.#options.onCommand?.(read.frame)
+        return
+      }
+      // The plugin family is opaque: everything except the listPending request
+      // is a browser record the capability's bridge owns.
+      if (read.frame.type.startsWith("plugin.") && read.frame.type !== "plugin.listPending") {
+        this.#options.onPlugin?.(read.frame)
         return
       }
       if (

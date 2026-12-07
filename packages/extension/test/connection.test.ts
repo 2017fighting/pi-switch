@@ -129,6 +129,48 @@ describe("extension connection", () => {
     expect(results).toMatchObject({ instanceId: "completion-instance", requestId: "q1" })
   })
 
+  test("a browser's plugin answer reaches onPlugin, stripped of the instance id", async () => {
+    server = startServer({
+      token: TOKEN,
+      hostname: "127.0.0.1",
+      port: 0,
+      logLevel: "silent",
+    })
+
+    browser = await openPeer(`ws://127.0.0.1:${server.port}/`, { Origin: server.origin })
+    browser.send({ v: 1, type: "hello", role: "web", protocol: { min: 1, max: 1 } })
+    await browser.waitFor("tree.snapshot")
+
+    const pluginFrames: Envelope[] = []
+    connection = new ExtensionConnection({
+      server: `ws://127.0.0.1:${server.port}`,
+      token: TOKEN,
+      hello: {
+        instanceId: "plugin-instance",
+        machine: { id: "machine-1", name: "workstation" },
+        cwd: { path: "/home/dev/project", label: "~/project" },
+        name: "plugin",
+      },
+      onPlugin: (frame) => pluginFrames.push(frame),
+    })
+    connection.start()
+    await browser.waitFor("instance.joined")
+
+    browser.send({
+      v: 1,
+      type: "plugin.interaction.answer",
+      instanceId: "plugin-instance",
+      payload: { interactionId: "interaction-1", requestId: "attempt-1", answer: "yes" },
+    })
+    await waitUntil(() => pluginFrames.length === 1, "the answer to reach onPlugin")
+
+    expect(pluginFrames[0]).toEqual({
+      v: 1,
+      type: "plugin.interaction.answer",
+      payload: { interactionId: "interaction-1", requestId: "attempt-1", answer: "yes" },
+    })
+  })
+
   test("a cut socket dials again with the same instance id and resumes heartbeats", async () => {
     interface Accepted {
       close(code?: number, reason?: string): void

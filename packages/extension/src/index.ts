@@ -169,6 +169,9 @@ export default function piSwitch(pi: ExtensionAPI) {
         void lifecycle?.handleFrame(frame)
       },
       onLog: note,
+      onPlugin: (frame: Envelope) => {
+        interactions?.handleAnswer(frame)
+      },
       onOpen: () => {
         announceHead(ctx)
         completion?.push()
