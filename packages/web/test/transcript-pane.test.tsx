@@ -24,10 +24,10 @@ const assistantRecord: TranscriptRecord = {
   ],
 }
 
-function render(transcript: TranscriptState): string {
+function render(transcript: TranscriptState, view: InstanceView = instance): string {
   return renderToStaticMarkup(
     <TranscriptPane
-      instance={instance}
+      instance={view}
       transcript={transcript}
       onClose={() => {}}
       onLoadOlder={() => {}}
@@ -216,5 +216,21 @@ describe("history in the pane", () => {
       },
     })
     expect(loaded).toContain("data:image/png;base64,iVBORw0KGgo=")
+  })
+
+  test("a stale instance stays readable but its composer is disabled, with the reason", () => {
+    const html = renderToStaticMarkup(
+      <TranscriptPane
+        instance={{ ...instance, state: "stale" }}
+        transcript={{ ...emptyTranscript, items: [{ id: "entry-1", kind: "message", record: assistantRecord }] }}
+        onClose={() => {}}
+        onPrompt={() => {}}
+      />,
+    )
+
+    expect(html).toContain("Stale · read-only")
+    expect(html).toContain("Fourteen wire tests pass.")
+    expect(html).toContain("read-only while stale")
+    expect(html).toMatch(/<textarea[^>]*disabled/)
   })
 })
