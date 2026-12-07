@@ -53,6 +53,23 @@ describe("web tree reducer", () => {
     expect(instanceCount(state)).toBe(1)
   })
 
+  test("a reattached instance comes back live in its place, not as a new row", () => {
+    const stale = applyFrame(snapshot(), {
+      v: 1,
+      type: "instance.stale",
+      seq: 4,
+      instance: { ...instance, state: "stale", seq: 4 },
+    })
+    const live = applyFrame(stale, {
+      v: 1,
+      type: "instance.updated",
+      seq: 6,
+      instance: { ...instance, seq: 6 },
+    })
+    expect(live.machines[0].cwds[0].instances).toHaveLength(1)
+    expect(live.machines[0].cwds[0].instances[0]).toMatchObject({ instanceId: "instance-1", state: "live" })
+  })
+
   test("instance.updated renames the instance", () => {
     const state = applyFrame(snapshot(), {
       v: 1,

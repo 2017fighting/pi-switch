@@ -13,6 +13,18 @@ import {
 
 export const HEARTBEAT_INTERVAL_MS = 10_000
 
+/** How long a cut socket waits before dialling again, inside the 30 s stale window. */
+export const RECONNECT_DELAY_MS = 1_000
+
+/**
+ * Codes the server uses to refuse a socket it will refuse again: a bad hello or
+ * a protocol range this build will not negotiate. Dialling again would only
+ * repeat the refusal, so the connection stops instead of looping.
+ */
+function isFatalClose(code: number): boolean {
+  return code === 4400 || code === 4406
+}
+
 export type ExtensionHello = Omit<HelloExtension, "v" | "type" | "role" | "protocol">
 
 export interface ExtensionConnectionOptions {
@@ -20,6 +32,8 @@ export interface ExtensionConnectionOptions {
   token: string
   hello: ExtensionHello
   heartbeatMs?: number
+  /** How long to wait before dialling again after a cut socket. */
+  reconnectMs?: number
   /** A command the server relayed to this instance's socket. */
   onCommand?: (frame: Envelope) => void
   onLog?: (message: string) => void
@@ -46,12 +60,16 @@ export function extensionSocketUrl(server: string): string {
 
 /**
  * One socket, one instance: the server binds the instance id at hello and does
- * not re-read it from later frames. No reconnect logic lives here (#17).
+ * not re-read it from later frames. A cut socket is dialled again with the same
+ * id, which the server sees as the reattach it is: the instance is held stale in
+ * the meantime and the delta after the last entry it holds is requested.
  */
 export class ExtensionConnection {
   readonly #options: ExtensionConnectionOptions
   #socket: WebSocket | undefined
   #heartbeat: ReturnType<typeof setInterval> | undefined
+  #reconnect: ReturnType<typeof setTimeout> | undefined
+  /** Set once nobody wants a socket on this instance again. */
   #closed = false
 
   constructor(options: ExtensionConnectionOptions) {
@@ -60,14 +78,27 @@ export class ExtensionConnection {
 
   start(): void {
     if (this.#socket || this.#closed) return
+    this.#connect()
+  }
 
+  #connect(): void {
     const SocketConstructor = WebSocket as unknown as WebSocketWithHeaders
-    const socket = new SocketConstructor(extensionSocketUrl(this.#options.server), {
-      headers: { Authorization: `Bearer ${this.#options.token}` },
-    })
+    let socket: WebSocket
+    try {
+      socket = new SocketConstructor(extensionSocketUrl(this.#options.server), {
+        headers: { Authorization: `Bearer ${this.#options.token}` },
+      })
+    } catch (error) {
+      this.#log(
+        `could not dial ${this.#options.server}: ${error instanceof Error ? error.message : String(error)}`,
+      )
+      this.#scheduleReconnect()
+      return
+    }
     this.#socket = socket
 
     socket.onopen = () => {
+      if (this.#socket !== socket) return
       const hello: HelloExtension = {
         v: PROTOCOL_VERSION,
         type: "hello",
@@ -116,11 +147,30 @@ export class ExtensionConnection {
     }
 
     socket.onclose = (event) => {
+      if (this.#socket !== socket) return
+      this.#socket = undefined
       this.#stopHeartbeat()
-      if (!this.#closed && event.code !== 1000) {
-        this.#log(`connection closed (${event.code} ${event.reason})`)
+      if (this.#closed) return
+
+      if (isFatalClose(event.code)) {
+        this.#closed = true
+        this.#log(`server closed the connection for good (${event.code} ${event.reason})`)
+        return
       }
+      if (event.code !== 1000) {
+        this.#log(`connection closed (${event.code} ${event.reason}); dialling again`)
+      }
+      this.#scheduleReconnect()
     }
+  }
+
+  #scheduleReconnect(): void {
+    if (this.#closed || this.#reconnect) return
+    const delay = this.#options.reconnectMs ?? RECONNECT_DELAY_MS
+    this.#reconnect = setTimeout(() => {
+      this.#reconnect = undefined
+      if (!this.#closed) this.#connect()
+    }, delay)
   }
 
   /** pi's session name changed; the server fans this out as `instance.updated`. */
@@ -157,6 +207,8 @@ export class ExtensionConnection {
   close(reason = "session_shutdown"): void {
     this.#closed = true
     this.#stopHeartbeat()
+    if (this.#reconnect) clearTimeout(this.#reconnect)
+    this.#reconnect = undefined
     const socket = this.#socket
     this.#socket = undefined
     if (socket && socket.readyState <= WebSocket.OPEN) socket.close(1000, reason)

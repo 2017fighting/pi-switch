@@ -1,9 +1,15 @@
 import {
+  HISTORY_PAGE_LIMIT,
+  HISTORY_PAGE_MAX_BYTES,
   HISTORY_RING_MAX_BYTES,
   HISTORY_RING_MAX_RECORDS,
+  PROTOCOL_VERSION,
   type CommandFrame,
   type CompletionListEvent,
   type Cwd,
+  type HistoryPageErrorReply,
+  type HistoryPageReply,
+  type HistoryPageRequest,
   type InstanceJoined,
   type InstanceLeft,
   type InstanceSnapshot,
@@ -50,10 +56,21 @@ export interface HubOptions {
  */
 export interface Hub {
   join(registration: InstanceRegistration, client: HubClient): JoinResult
-  leave(instanceId: string, reason: string): void
+  /** A socket ended on purpose: the instance is removed now. */
+  leave(instanceId: string, reason: string, client?: HubClient): void
+  /**
+   * A socket was cut rather than closed: the instance stays listed, loses its
+   * socket, and goes stale on the timer it already had, then gone.
+   */
+  drop(instanceId: string, client: HubClient): void
   /** A heartbeat arrived on the instance's socket. */
   touch(instanceId: string): void
   rename(instanceId: string, name: string): boolean
+  /**
+   * The answer to the cursor request the hub wrote after a reattach. False when
+   * the frame is not that answer, so the server can relay it onwards.
+   */
+  reconcile(instanceId: string, reply: HistoryPageReply | HistoryPageErrorReply): boolean
   list(): TreeSnapshot
   subscribe(client: HubClient): () => void
   /** Fan a delta out to every subscribed web client. */
@@ -108,6 +125,32 @@ function ringBytes(records: TranscriptRecord[]): number {
   return records.reduce((total, record) => total + recordBytes(record), 0)
 }
 
+/** Keep the ring bounded by count and bytes; one record is always kept. */
+function trimRing(history: HistoryRing) {
+  while (
+    history.records.length > HISTORY_RING_MAX_RECORDS ||
+    // A single record is always kept: the projection caps the bodies that would
+    // make one enormous, and an empty ring paints nothing at all.
+    (history.records.length > 1 && ringBytes(history.records) > HISTORY_RING_MAX_BYTES)
+  ) {
+    history.records.shift()
+    history.evicted = true
+  }
+}
+
+/**
+ * The newest entry id the ring can prove, with the session leaf as the fallback
+ * for a record whose id never arrived. Undefined means there is nothing to catch
+ * up from, so a reattach does not ask.
+ */
+function lastKnownEntryId(history: HistoryRing): string | undefined {
+  for (let index = history.records.length - 1; index >= 0; index -= 1) {
+    const entryId = history.records[index].entryId
+    if (entryId) return entryId
+  }
+  return history.leafId ?? undefined
+}
+
 interface LiveInstance {
   instanceId: string
   machine: Machine
@@ -115,8 +158,11 @@ interface LiveInstance {
   name: string
   state: "live" | "stale"
   seq: number
-  client: HubClient
+  /** Undefined while the socket is cut: nothing can be sent to the machine. */
+  client: HubClient | undefined
   history: HistoryRing
+  /** The cursor request the reattaching socket still owes an answer to. */
+  reconcileRequestId?: string
   staleTimer?: ReturnType<typeof setTimeout>
   goneTimer?: ReturnType<typeof setTimeout>
 }
@@ -133,6 +179,7 @@ export function createHub(options: HubOptions = {}): Hub {
   /** One in-flight command per request id, so a response is not broadcast. */
   const pending = new Map<string, { instanceId: string; reply: HubClient }>()
   let sequence = 0
+  let requestSequence = 0
 
   const nextSeq = () => {
     sequence += 1
@@ -193,9 +240,11 @@ export function createHub(options: HubOptions = {}): Hub {
     instance.staleTimer = setTimeout(() => markStale(instance), staleAfterMs)
   }
 
-  function leave(instanceId: string, reason: string) {
+  function leave(instanceId: string, reason: string, client?: HubClient) {
     const instance = instances.get(instanceId)
-    if (!instance) return
+    // A close that arrives after a reattach belongs to the socket this instance
+    // already replaced; it must not take the live one with it.
+    if (!instance || (client && instance.client !== client)) return
 
     clearTimers(instance)
     instances.delete(instanceId)
@@ -213,10 +262,23 @@ export function createHub(options: HubOptions = {}): Hub {
     broadcast(frame)
   }
 
+  /**
+   * The socket was cut, not closed: the instance stays in the tree with nothing
+   * to send to, so the stale timer armed by its last heartbeat takes it to stale
+   * and the grace timer after that to gone.
+   */
+  function drop(instanceId: string, client: HubClient) {
+    const instance = instances.get(instanceId)
+    if (!instance || instance.client !== client) return
+    instance.client = undefined
+  }
+
   function join(registration: InstanceRegistration, client: HubClient): JoinResult {
     const existing = instances.get(registration.instanceId)
     if (existing) {
-      if (existing.state === "live" && existing.client !== client) {
+      // A live claimant with a socket is a duplicate; a live claimant whose
+      // socket was cut, or one already stale, is the genuine reattach.
+      if (existing.state === "live" && existing.client && existing.client !== client) {
         return { ok: false, code: "instance_already_live" }
       }
 
@@ -236,6 +298,7 @@ export function createHub(options: HubOptions = {}): Hub {
         instance: view(existing),
       }
       broadcast(frame)
+      requestReconcile(existing)
       return { ok: true }
     }
 
@@ -261,6 +324,82 @@ export function createHub(options: HubOptions = {}): Hub {
     }
     broadcast(frame)
     return { ok: true }
+  }
+
+  /**
+   * A reattached instance holds a ring that stopped at its last heartbeat. Ask
+   * the machine for the records after the last entry the server holds, so the
+   * ring is extended rather than cleared. The socket was bound at `hello`, so
+   * the request rides the same relay as `history.page`.
+   */
+  function requestReconcile(instance: LiveInstance) {
+    const cursor = lastKnownEntryId(instance.history)
+    if (!cursor || !instance.client) return
+
+    requestSequence += 1
+    const requestId = `reattach-${requestSequence}`
+    instance.reconcileRequestId = requestId
+    const request: HistoryPageRequest = {
+      v: PROTOCOL_VERSION,
+      type: "history.page",
+      requestId,
+      instanceId: instance.instanceId,
+      afterEntryId: cursor,
+      limit: HISTORY_PAGE_LIMIT,
+      maxBytes: HISTORY_PAGE_MAX_BYTES,
+      branch: "active",
+    }
+    try {
+      instance.client.send(request)
+    } catch {
+      instance.reconcileRequestId = undefined
+    }
+  }
+
+  /**
+   * The answer to a reattach cursor request: the gap is appended to the ring (an
+   * entry the server already holds is not added twice) and every subscriber gets
+   * the reconciled first paint. A cursor the session never had means the id is a
+   * new binding, so the instance leaves and joins in its place.
+   */
+  function reconcile(instanceId: string, reply: HistoryPageReply | HistoryPageErrorReply): boolean {
+    const found = instances.get(instanceId)
+    // Only the socket the hub asked can answer: a browser's own request id is not
+    // allowed to masquerade as the reattach cursor.
+    if (!found || found.reconcileRequestId !== reply.requestId) return false
+
+    found.reconcileRequestId = undefined
+    if ("code" in reply) {
+      if (reply.code === "unknown_cursor") rejoin(found, "unknown_cursor")
+      return true
+    }
+
+    const known = new Set(found.history.records.map((record) => record.entryId))
+    for (const record of reply.records) {
+      if (record.entryId && known.has(record.entryId)) continue
+      if (record.entryId) known.add(record.entryId)
+      found.history.records.push(record)
+    }
+    trimRing(found.history)
+    found.history.leafId = reply.leafId
+    found.history.entryCount = reply.entryCount
+
+    const reconciled = snapshot(found.instanceId)
+    if (reconciled) broadcast(reconciled)
+    return true
+  }
+
+  /** The old binding is gone with its ring; the same socket joins a fresh one. */
+  function rejoin(instance: LiveInstance, reason: string) {
+    const client = instance.client
+    const registration: InstanceRegistration = {
+      instanceId: instance.instanceId,
+      machine: instance.machine,
+      cwd: instance.cwd,
+      name: instance.name,
+    }
+    leave(instance.instanceId, reason)
+    if (client) join(registration, client)
   }
 
   function touch(instanceId: string) {
@@ -311,17 +450,24 @@ export function createHub(options: HubOptions = {}): Hub {
   }
 
   function command(instanceId: string, frame: CommandFrame, reply: HubClient) {
-    const instance = instances.get(instanceId)
-    if (!instance) return false
+    const client = reachable(instanceId)
+    if (!client) return false
 
     pending.set(frame.requestId, { instanceId, reply })
     try {
-      instance.client.send(frame)
+      client.send(frame)
     } catch {
       pending.delete(frame.requestId)
       return false
     }
     return true
+  }
+
+  /** Where to send for this instance right now, or nothing when it is stale or gone. */
+  function reachable(instanceId: string): HubClient | undefined {
+    const instance = instances.get(instanceId)
+    if (!instance || instance.state !== "live") return undefined
+    return instance.client
   }
 
   function respond(frame: ResponseFrame) {
@@ -346,15 +492,7 @@ export function createHub(options: HubOptions = {}): Hub {
   function observe(history: HistoryRing, event: SessionEvent) {
     if (event.type === "session.message") {
       history.records.push(event.record)
-      while (
-        history.records.length > HISTORY_RING_MAX_RECORDS ||
-        // A single record is always kept: the projection caps the bodies that
-        // would make one enormous, and an empty ring paints nothing at all.
-        (history.records.length > 1 && ringBytes(history.records) > HISTORY_RING_MAX_BYTES)
-      ) {
-        history.records.shift()
-        history.evicted = true
-      }
+      trimRing(history)
       return
     }
 
@@ -403,11 +541,11 @@ export function createHub(options: HubOptions = {}): Hub {
   }
 
   function forward(instanceId: string, frame: RelayedRequest) {
-    const instance = instances.get(instanceId)
-    if (!instance) return false
+    const client = reachable(instanceId)
+    if (!client) return false
 
     try {
-      instance.client.send(frame)
+      client.send(frame)
       return true
     } catch {
       return false
@@ -480,8 +618,10 @@ export function createHub(options: HubOptions = {}): Hub {
   return {
     join,
     leave,
+    drop,
     touch,
     rename,
+    reconcile,
     list,
     subscribe,
     broadcast,

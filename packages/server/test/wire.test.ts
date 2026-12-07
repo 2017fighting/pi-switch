@@ -7,6 +7,23 @@ import { openPeer, rawUpgradeRequest, type Peer } from "./helpers"
 
 const TEST_TOKEN = "{{SECRET_k3n8f2q9}}"
 
+/** One projected record, the shape the extension writes for `session.message`. */
+function record(entryId: string, text: string, sequence: number): Record<string, unknown> {
+  return {
+    entryId,
+    kind: "message",
+    role: "assistant",
+    at: 1_700_000_000_000 + sequence,
+    blocks: [{ type: "text", text }],
+  }
+}
+
+/** Send the two frames a committed record always takes: the record, then its id. */
+function sendRecord(peer: Peer, entryId: string, text: string, sequence: number): void {
+  peer.send({ v: 1, type: "session.message", record: record(entryId, text, sequence) })
+  peer.send({ v: 1, type: "session.entry_id", entryId })
+}
+
 interface TestContext {
   server: RunningServer
   peers: Peer[]
@@ -244,6 +261,45 @@ describe("server wire: liveness", () => {
     },
   )
 
+  withServer(
+    "a cut socket keeps the instance listed and stale, never a leave",
+    { staleAfterMs: 60, goneAfterMs: 60 },
+    async (ctx) => {
+      const browser = await ctx.browser()
+      await browser.waitFor("tree.snapshot")
+      const extension = await ctx.extension()
+      await browser.waitFor("instance.joined")
+
+      // No status code: the extension's process died rather than saying goodbye.
+      extension.drop()
+
+      const stale = await browser.waitFor("instance.stale")
+      expect(stale).toMatchObject({ instance: { instanceId: "instance-1", state: "stale" } })
+      expect(browser.messages.some((message) => message.type === "instance.left")).toBe(false)
+
+      const left = await browser.waitFor("instance.left")
+      expect(left).toMatchObject({ instanceId: "instance-1" })
+    },
+  )
+
+  withServer(
+    "a clean close skips the grace window and removes the instance at once",
+    { staleAfterMs: 60, goneAfterMs: 60 },
+    async (ctx) => {
+      const browser = await ctx.browser()
+      await browser.waitFor("tree.snapshot")
+      const extension = await ctx.extension()
+      await browser.waitFor("instance.joined")
+
+      extension.close()
+
+      const left = await browser.waitFor("instance.left")
+      expect(left).toMatchObject({ instanceId: "instance-1" })
+      await Bun.sleep(100)
+      expect(browser.messages.some((message) => message.type === "instance.stale")).toBe(false)
+    },
+  )
+
   withServer("a heartbeat keeps an instance live", { staleAfterMs: 150, goneAfterMs: 150 }, async (ctx) => {
     const browser = await ctx.browser()
     await browser.waitFor("tree.snapshot")
@@ -258,6 +314,136 @@ describe("server wire: liveness", () => {
     await Bun.sleep(100)
     expect(browser.messages.some((message) => message.type === "instance.stale")).toBe(false)
   })
+})
+
+describe("server wire: reattaching inside the grace window", () => {
+  withServer(
+    "a reattached socket comes back live and the ring is reconciled, not cleared",
+    { staleAfterMs: 5_000, goneAfterMs: 5_000 },
+    async (ctx) => {
+      const browser = await ctx.browser()
+      await browser.waitFor("tree.snapshot")
+      const extension = await ctx.extension()
+      await browser.waitFor("instance.joined")
+
+      extension.send({ v: 1, type: "session.head", sessionId: "session-1", leafId: "a1", entryCount: 2 })
+      sendRecord(extension, "u1", "before the drop", 1)
+      sendRecord(extension, "a1", "still here", 2)
+      await browser.waitFor("session.entry_id")
+      await browser.waitFor("session.entry_id")
+
+      extension.drop()
+      const returning = await ctx.extension({ name: "refactor-wire" })
+
+      // The instance never left the tree: the same id came back inside the window.
+      const updated = await browser.waitFor("instance.updated")
+      expect(updated).toMatchObject({ instance: { instanceId: "instance-1", state: "live" } })
+      expect(browser.messages.some((message) => message.type === "instance.left")).toBe(false)
+
+      // The server asks the machine what happened after the last entry it holds.
+      const cursor = await returning.waitFor("history.page")
+      expect(cursor).toMatchObject({
+        instanceId: "instance-1",
+        afterEntryId: "a1",
+        branch: "active",
+      })
+      returning.send({
+        v: 1,
+        type: "history.page",
+        requestId: cursor.requestId,
+        leafId: "a3",
+        entryCount: 4,
+        records: [record("u2", "while away", 3), record("a3", "caught up", 4)],
+        hasOlder: true,
+        truncatedByBytes: false,
+      })
+
+      const reconciled = await browser.waitFor("instance.snapshot")
+      const entryIds = (reconciled.records as Array<Record<string, unknown>>).map((item) => item.entryId)
+      expect(entryIds).toEqual(["u1", "a1", "u2", "a3"])
+      expect(reconciled).toMatchObject({ leafId: "a3", entryCount: 4 })
+    },
+  )
+
+  withServer(
+    "a stale instance reattaches while the socket it replaced lingers",
+    { staleAfterMs: 60, goneAfterMs: 5_000 },
+    async (ctx) => {
+      const browser = await ctx.browser()
+      await browser.waitFor("tree.snapshot")
+      const old = await ctx.extension()
+      await browser.waitFor("instance.joined")
+      await browser.waitFor("instance.stale")
+
+      await ctx.extension({ name: "refactor-wire" })
+      const updated = await browser.waitFor("instance.updated")
+      expect(updated).toMatchObject({ instance: { instanceId: "instance-1", state: "live" } })
+
+      // The replaced socket closing late must not take the live instance with it.
+      old.close()
+      await Bun.sleep(80)
+      expect(browser.messages.some((message) => message.type === "instance.left")).toBe(false)
+    },
+  )
+
+  withServer(
+    "a cursor the session never had is answered honestly and the instance leaves and rejoins",
+    { staleAfterMs: 60, goneAfterMs: 5_000 },
+    async (ctx) => {
+      const browser = await ctx.browser()
+      await browser.waitFor("tree.snapshot")
+      const extension = await ctx.extension()
+      await browser.waitFor("instance.joined")
+
+      extension.send({ v: 1, type: "session.head", sessionId: "session-1", leafId: "a1", entryCount: 2 })
+      sendRecord(extension, "u1", "before the drop", 1)
+      await browser.waitFor("session.entry_id")
+
+      extension.drop()
+      // The instance is stale by the time it comes back: still the same reattach.
+      await browser.waitFor("instance.stale")
+      const returning = await ctx.extension({ name: "refactor-wire" })
+      const cursor = await returning.waitFor("history.page")
+      expect(cursor).toMatchObject({ afterEntryId: "u1" })
+
+      returning.send({
+        v: 1,
+        type: "history.page",
+        requestId: cursor.requestId,
+        ok: false,
+        code: "unknown_cursor",
+      })
+
+      const left = await browser.waitFor("instance.left")
+      expect(left).toMatchObject({ instanceId: "instance-1", reason: "unknown_cursor" })
+      const joined = await browser.waitFor("instance.joined")
+      expect(joined).toMatchObject({ instance: { instanceId: "instance-1", state: "live" } })
+
+      // The new binding starts from an empty ring: nothing of the old session survives.
+      browser.send({ v: 1, type: "history.subscribe", instanceId: "instance-1" })
+      const snapshot = await browser.waitFor("instance.snapshot")
+      expect(snapshot).toMatchObject({ records: [], entryCount: 0 })
+    },
+  )
+
+  withServer(
+    "a stale instance takes no commands until it comes back",
+    { staleAfterMs: 60, goneAfterMs: 5_000 },
+    async (ctx) => {
+      const browser = await ctx.browser()
+      await browser.waitFor("tree.snapshot")
+      await ctx.extension()
+      await browser.waitFor("instance.joined")
+      await browser.waitFor("instance.stale")
+
+      browser.send({ v: 1, type: "cmd.abort", instanceId: "instance-1", requestId: "abort-stale" })
+      expect(await browser.waitFor("res.error")).toMatchObject({
+        instanceId: "instance-1",
+        requestId: "abort-stale",
+        code: "instance_not_found",
+      })
+    },
+  )
 })
 
 describe("server wire: commands", () => {
