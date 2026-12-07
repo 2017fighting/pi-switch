@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import type { Envelope } from "@piswitch/protocol"
 import { startServer, type RunningServer } from "@piswitch/server"
 import { openPeer, type Peer } from "../../server/test/helpers"
 import { ExtensionConnection, extensionSocketUrl } from "../src/connection"
+
+async function waitUntil(condition: () => boolean, description: string, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`)
+    await Bun.sleep(5)
+  }
+}
 
 const TOKEN = "{{SECRET_q7m2v4x8}}"
 
@@ -142,5 +151,91 @@ describe("extension connection", () => {
 
     await Bun.sleep(300)
     expect(browser.messages.some((message) => message.type === "instance.stale")).toBe(false)
+  })
+
+  test("a frame over the threshold is reassembled before it reaches onCommand", async () => {
+    server = startServer({
+      token: TOKEN,
+      hostname: "127.0.0.1",
+      port: 0,
+      logLevel: "silent",
+    })
+
+    browser = await openPeer(`ws://127.0.0.1:${server.port}/`, { Origin: server.origin })
+    browser.send({ v: 1, type: "hello", role: "web", protocol: { min: 1, max: 1 } })
+    await browser.waitFor("tree.snapshot")
+
+    const commands: Envelope[] = []
+    connection = new ExtensionConnection({
+      server: `ws://127.0.0.1:${server.port}`,
+      token: TOKEN,
+      hello: {
+        instanceId: "chunked-command-instance",
+        machine: { id: "machine-1", name: "workstation" },
+        cwd: { path: "/home/dev/project", label: "~/project" },
+        name: "chunked",
+      },
+      onCommand: (frame) => commands.push(frame),
+    })
+    connection.start()
+    await browser.waitFor("instance.joined")
+
+    const attachment = "a".repeat(300_000)
+    browser.send({
+      v: 1,
+      type: "cmd.prompt",
+      instanceId: "chunked-command-instance",
+      requestId: "large-command",
+      text: "look",
+      expand: true,
+      attachments: [{ type: "image", data: attachment, mimeType: "image/png" }],
+    })
+
+    await waitUntil(() => commands.length > 0, "the chunked command")
+    const relayed = commands[0] as Envelope & { attachments: Array<{ data: string }> }
+    expect(relayed.requestId).toBe("large-command")
+    expect(relayed.attachments[0]!.data.length).toBe(attachment.length)
+  })
+
+  test("an event over the threshold is split on the wire and reassembled by the browser", async () => {
+    server = startServer({
+      token: TOKEN,
+      hostname: "127.0.0.1",
+      port: 0,
+      logLevel: "silent",
+    })
+
+    browser = await openPeer(`ws://127.0.0.1:${server.port}/`, { Origin: server.origin })
+    browser.send({ v: 1, type: "hello", role: "web", protocol: { min: 1, max: 1 } })
+    await browser.waitFor("tree.snapshot")
+
+    connection = new ExtensionConnection({
+      server: `ws://127.0.0.1:${server.port}`,
+      token: TOKEN,
+      hello: {
+        instanceId: "chunked-event-instance",
+        machine: { id: "machine-1", name: "workstation" },
+        cwd: { path: "/home/dev/project", label: "~/project" },
+        name: "chunked-event",
+      },
+    })
+    connection.start()
+    await browser.waitFor("instance.joined")
+
+    const text = "b".repeat(300_000)
+    connection.sendEvent({
+      v: 1,
+      type: "session.message",
+      record: {
+        kind: "message",
+        role: "assistant",
+        at: 1,
+        blocks: [{ type: "text", text }],
+      },
+    })
+
+    const frame = await browser.waitFor("session.message", 5000)
+    const record = frame.record as { blocks: Array<{ text: string }> }
+    expect(record.blocks[0]!.text.length).toBe(text.length)
   })
 })

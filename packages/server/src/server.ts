@@ -1,5 +1,6 @@
 import { Hono } from "hono"
 import {
+  ChunkAssembler,
   PROTOCOL_VERSION,
   PROTOCOL_CLOSE_CODE,
   checkRead,
@@ -10,7 +11,7 @@ import {
   completionQueryRelaySchema,
   completionQueryRequestSchema,
   completionResultsEventSchema,
-  encodeFrame,
+  encodeChunked,
   helloExtensionSchema,
   helloWebSchema,
   historyBlobErrorReplySchema,
@@ -23,7 +24,7 @@ import {
   instanceUpdateRequestSchema,
   protocolRangeSchema,
   protocolSupportsVersion,
-  readFrame,
+  readIncoming,
   resAbortEventSchema,
   resErrorEventSchema,
   resPromptEventSchema,
@@ -49,7 +50,9 @@ import {
   type ServerFrame,
   type SessionEvent,
 } from "@piswitch/protocol"
+import { FanoutSocket, FANOUT_DROP_AFTER_MS, FANOUT_PAUSE_BYTES } from "./backpressure"
 import { createHub, type Hub, type HubClient } from "./hub"
+import { createServerTransport, type ServerTransportSocket } from "./transport"
 
 export { createHub } from "./hub"
 export type { Hub, HubClient, InstanceRegistration } from "./hub"
@@ -67,6 +70,10 @@ export interface ServerOptions {
   /** Defaults to 5 min stale before gone. */
   goneAfterMs?: number
   logLevel?: "silent" | "info" | "debug" | "trace"
+  /** Defaults to 4 MiB: a web subscriber above this pauses until `drain`. */
+  fanoutPauseBytes?: number
+  /** Defaults to 30 s: a paused subscriber is disconnected after this. */
+  fanoutDropAfterMs?: number
 }
 
 export interface RunningServer {
@@ -83,6 +90,10 @@ interface SocketData {
   instanceId?: string
   client?: HubClient
   unsubscribe?: () => void
+  transport?: ServerTransportSocket
+  /** The web hop's chunking and backpressure outbox; absent on the extension hop. */
+  fanout?: FanoutSocket
+  assembler?: ChunkAssembler
 }
 
 /**
@@ -227,7 +238,23 @@ export function startServer(options: ServerOptions): RunningServer {
       return app.fetch(request)
     },
     websocket: {
-      open() {},
+      // Compression is opt-in in Bun and a send does not compress unless asked,
+      // so both the negotiated threshold and the per-send flag are explicit.
+      perMessageDeflate: { compress: "64KB", decompress: "shared" },
+      maxPayloadLength: 16 * 1024 * 1024,
+      open(socket) {
+        const transport = createServerTransport(socket)
+        socket.data.transport = transport
+        socket.data.assembler = new ChunkAssembler()
+
+        if (socket.data.role === "web") {
+          socket.data.fanout = new FanoutSocket(transport, {
+            pauseAfterBytes: options.fanoutPauseBytes ?? FANOUT_PAUSE_BYTES,
+            dropAfterMs: options.fanoutDropAfterMs ?? FANOUT_DROP_AFTER_MS,
+            onDrop: () => socket.data.unsubscribe?.(),
+          })
+        }
+      },
       message(socket, message) {
         handleFrame(socket, message)
       },
@@ -245,21 +272,29 @@ export function startServer(options: ServerOptions): RunningServer {
           })
         }
       },
-      drain() {},
+      drain(socket) {
+        socket.data.transport?.notifyDrain()
+      },
     },
   })
 
   /**
-   * One frame, one socket. A blob body is the only thing that can outgrow a
-   * single frame here; chunking and reassembly above the transport threshold is
-   * #18's, and this is the one place that would have to hand a frame over.
+   * One logical frame, one socket. The web hop's outbox owns chunking and the
+   * pause/drain gate; the extension hop is chunked straight onto its transport.
    */
   function send(
     socket: Bun.ServerWebSocket<SocketData>,
     frame: ServerFrame | CommandFrame | RelayedRequest,
   ) {
+    if (socket.data.fanout) {
+      socket.data.fanout.send(frame)
+      return
+    }
+
+    const transport = socket.data.transport
+    if (!transport) return
     try {
-      socket.send(encodeFrame(frame))
+      for (const piece of encodeChunked(frame)) transport.send(piece, { compress: true })
     } catch {
       socket.close(1011, "send_failed")
     }
@@ -428,7 +463,9 @@ export function startServer(options: ServerOptions): RunningServer {
   }
 
   function handleFrame(socket: Bun.ServerWebSocket<SocketData>, message: string | Buffer) {
-    const read = readFrame(message)
+    const assembler = (socket.data.assembler ??= new ChunkAssembler())
+    const read = readIncoming(message, assembler)
+    if (read === null) return
     if (!read.ok) {
       socket.close(4400, read.code)
       return

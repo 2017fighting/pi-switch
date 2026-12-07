@@ -1,5 +1,5 @@
 import { connect } from "node:net"
-import type { Envelope, ExtensionFrame } from "@piswitch/protocol"
+import { ChunkAssembler, encodeChunked, readIncoming, type Envelope, type ExtensionFrame } from "@piswitch/protocol"
 
 export interface Peer {
   readonly socket: WebSocket
@@ -25,6 +25,7 @@ export function openPeer(url: string, headers: Record<string, string>): Promise<
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url, { headers } as unknown as string[])
     const messages: Envelope[] = []
+    const assembler = new ChunkAssembler()
     const waiters: Array<{
       type: string
       resolve: (frame: Envelope) => void
@@ -64,7 +65,7 @@ export function openPeer(url: string, headers: Record<string, string>): Promise<
         })
       },
       send(frame: ExtensionFrame) {
-        socket.send(JSON.stringify(frame))
+        for (const piece of encodeChunked(frame)) socket.send(piece)
       },
       close() {
         socket.close()
@@ -81,12 +82,9 @@ export function openPeer(url: string, headers: Record<string, string>): Promise<
     }
 
     socket.onmessage = (event) => {
-      let frame: Envelope
-      try {
-        frame = JSON.parse(frameText(event.data)) as Envelope
-      } catch {
-        return
-      }
+      const read = readIncoming(frameText(event.data), assembler)
+      if (read === null || !read.ok) return
+      const frame = read.frame
       const index = waiters.findIndex((waiter) => waiter.type === frame.type)
       if (index >= 0) {
         const [waiter] = waiters.splice(index, 1)
