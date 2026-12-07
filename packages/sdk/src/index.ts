@@ -20,6 +20,7 @@ export {
   INTERACTION_CHANNEL,
   PRESENCE_CHANNEL,
   PROBE_CHANNEL,
+  isInteractionMessage,
   type AvailabilityAnnouncement,
   type Bus,
   type InteractionBusAnswer,

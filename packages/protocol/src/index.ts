@@ -868,7 +868,10 @@ export const interactionAnswerRecordSchema = Type.Object(
   {
     interactionId: Type.String(),
     requestId: Type.String(),
-    answer: Type.Unknown(),
+    /** The renderer's answer; absent when the human canceled. */
+    answer: Type.Optional(Type.Unknown()),
+    /** The human dismissed the card, so no answer exists to accept. */
+    cancel: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
 )
