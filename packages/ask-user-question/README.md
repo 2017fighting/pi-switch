@@ -1,23 +1,26 @@
-# @juicesharp/rpiv-ask-user-question
+# @piswitch/ask-user-question
 
-[![npm version](https://img.shields.io/npm/v/@juicesharp/rpiv-ask-user-question.svg)](https://www.npmjs.com/package/@juicesharp/rpiv-ask-user-question)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 <div align="center">
-  <a href="https://github.com/juicesharp/rpiv-mono/tree/main/packages/rpiv-ask-user-question">
-    <img src="https://raw.githubusercontent.com/juicesharp/rpiv-mono/main/packages/rpiv-ask-user-question/docs/cover.png" alt="rpiv-ask-user-question cover: a tabbed terminal questionnaire asking Which real development task are we planning right now?, with numbered options — Bug fix, New feature, Refactor — each under a one-line description, and a footer of key hints" width="50%">
-  </a>
+  <img src="./docs/cover.svg" alt="rpiv-ask-user-question cover: a tabbed terminal questionnaire asking Which real development task are we planning right now?, with numbered options — Bug fix, New feature, Refactor — each under a one-line description, and a footer of key hints" width="50%">
 </div>
 
 Let the model ask you instead of guessing. This extension gives [Pi Agent](https://github.com/badlogic/pi-mono) one tool — `ask_user_question` — that opens a terminal dialog of up to four questions with written-out options, and hands your choices back as structured data. Install it if you would rather spend fifteen seconds picking than an hour undoing a wrong assumption.
 
+**Answering from the browser.** With PiSwitch loaded, every questionnaire is also
+put to the web client, and whichever window answers first wins. See
+[Answering from the PiSwitch web client](./docs/pi-switch.md).
+
+This package is a hard fork of
+[`@juicesharp/rpiv-ask-user-question`](https://github.com/juicesharp/rpiv-mono/tree/main/packages/rpiv-ask-user-question);
+[UPSTREAM.md](./UPSTREAM.md) records the fork point and what diverges.
+
 ## Install
 
-```sh
-pi install npm:@juicesharp/rpiv-ask-user-question
-```
-
-Restart your Pi session.
+Part of this repository: `bun install` at the root links it as a workspace
+package, and Pi loads `./index.ts` through the `pi.extensions` entry in
+`package.json`.
 
 ## Quick start
 
@@ -65,17 +68,19 @@ Malformed JSON falls back to the defaults with a warning; an individual unusable
 
 ## Reference
 
-- [Tool schema](https://github.com/juicesharp/rpiv-mono/blob/main/packages/rpiv-ask-user-question/docs/tool-schema.md) — parameters, limits, reserved labels, validation errors, the result envelope, and the `rpiv:ask-user:prompt` event.
-- [Keyboard and layout](https://github.com/juicesharp/rpiv-mono/blob/main/packages/rpiv-ask-user-question/docs/keyboard.md) — every key, the rows the dialog appends, notes, collapse mode, and how previews and overflow adapt to terminal size.
-- [Configuration](https://github.com/juicesharp/rpiv-mono/blob/main/packages/rpiv-ask-user-question/docs/configuration.md) — file lookup and `XDG_CONFIG_HOME`, the `collapseKey` grammar, the `guidance.*` prompt overrides, and how invalid values are handled.
-- [Hosts and runtime behavior](https://github.com/juicesharp/rpiv-mono/blob/main/packages/rpiv-ask-user-question/docs/hosts.md) — terminal vs RPC vs non-interactive, what degrades in each, and the load-failure envelopes.
-- [Localization](https://github.com/juicesharp/rpiv-mono/blob/main/packages/rpiv-ask-user-question/docs/localization.md) — the nine shipped languages, how the locale is chosen, and how to add one.
+- [Answering from the PiSwitch web client](./docs/pi-switch.md) — the ask the plugin makes, the payload and answer shapes, `./answer`, and what happens with no extension loaded.
+- [Tool schema](./docs/tool-schema.md) — parameters, limits, reserved labels, validation errors, the result envelope, and the `rpiv:ask-user:prompt` event.
+- [Keyboard and layout](./docs/keyboard.md) — every key, the rows the dialog appends, notes, collapse mode, and how previews and overflow adapt to terminal size.
+- [Configuration](./docs/configuration.md) — file lookup and `XDG_CONFIG_HOME`, the `collapseKey` grammar, the `guidance.*` prompt overrides, and how invalid values are handled.
+- [Hosts and runtime behavior](./docs/hosts.md) — terminal vs RPC vs non-interactive, what degrades in each, and the load-failure envelopes.
+- [Localization](./docs/localization.md) — the nine shipped languages, how the locale is chosen, and how to add one.
 
 ## Requirements
 
 - Node.js 22 or newer.
 - Pi Agent, with an interactive terminal or an RPC/ACP host. Non-interactive runs never see the tool.
 - A terminal at least 100 columns wide for side-by-side previews; narrower terminals stack the preview under the options.
+- The PiSwitch extension, only if you want to answer from the browser. Without it the questionnaire runs on the terminal alone, as it always has.
 
 No native dependencies, no compiler, no API keys — the extension makes no model calls of its own.
 
@@ -92,4 +97,4 @@ No native dependencies, no compiler, no API keys — the extension makes no mode
 
 ## License
 
-MIT — see [LICENSE](https://github.com/juicesharp/rpiv-mono/blob/main/packages/rpiv-ask-user-question/LICENSE).
+MIT — see [LICENSE](./LICENSE).
