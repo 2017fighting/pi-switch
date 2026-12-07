@@ -753,6 +753,144 @@ export const historyBlobErrorFrameSchema = historyReplyFrameSchema("history.blob
   code: historyErrorCodeSchema,
 })
 
+/**
+ * Composer completion: the bounded lists a machine pushes and the unbounded
+ * file walk the browser queries.
+ *
+ * The lists are per instance and bounded (a few dozen commands, the model
+ * catalogue, pi's thinking levels), so they travel as one pushed frame. Files
+ * are unbounded and change without an event, so the browser asks per keystroke
+ * and the machine answers from `fd` under the instance's working directory.
+ */
+
+/** What a slash command is: one of pi's discovered kinds, or a pi built-in. */
+export const completionCommandKindSchema = Type.Union([
+  Type.Literal("extension"),
+  Type.Literal("prompt"),
+  Type.Literal("skill"),
+  Type.Literal("builtin"),
+])
+
+/**
+ * One `/` entry. A built-in this PiSwitch cannot execute stays in the list with
+ * `available: false` and a description saying why, so the browser refuses it
+ * with that reason instead of hard-coding pi's command names.
+ */
+export const completionCommandSchema = Type.Object(
+  {
+    name: Type.String(),
+    kind: completionCommandKindSchema,
+    description: Type.String(),
+    argumentHint: Type.Optional(Type.String()),
+    available: Type.Boolean(),
+  },
+  { additionalProperties: false },
+)
+
+export const completionModelSchema = Type.Object(
+  {
+    provider: Type.String(),
+    id: Type.String(),
+    name: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
+/** One `@` entry: a path under the working directory, relative and display-ready. */
+export const completionFileItemSchema = Type.Object(
+  {
+    path: Type.String(),
+    label: Type.String(),
+    isDirectory: Type.Boolean(),
+  },
+  { additionalProperties: false },
+)
+
+const completionListFields: SessionPayload = {
+  commands: Type.Array(completionCommandSchema),
+  models: Type.Array(completionModelSchema),
+  thinkingLevels: Type.Array(Type.String()),
+}
+
+/** The extension writes the lists: the socket is the instance, so no ids. */
+export const completionListEventSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("completion.list"), ...completionListFields },
+  { additionalProperties: false },
+)
+
+/** The server fans the same lists out stamped with the instance and a seq. */
+export const completionListSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("completion.list"),
+    seq: Type.Integer(),
+    instanceId: Type.String(),
+    ...completionListFields,
+  },
+  { additionalProperties: false },
+)
+
+/**
+ * A browser asks the selected instance for its lists: on subscribe and on an
+ * instance switch. The instance answers with one `completion.list` push.
+ */
+export const completionListRequestSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("completion.list"), instanceId: Type.String() },
+  { additionalProperties: false },
+)
+
+/** The same ask on the extension hop: the socket is the instance. */
+export const completionListRelaySchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("completion.list") },
+  { additionalProperties: false },
+)
+
+const completionQueryFields: SessionPayload = {
+  requestId: Type.String(),
+  /** What was typed after `@` (or after `@"`), relative to the working directory. */
+  prefix: Type.String(),
+}
+
+/** A browser's `@` query: one instance walks its working directory for it. */
+export const completionQueryRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("completion.query"),
+    instanceId: Type.String(),
+    ...completionQueryFields,
+  },
+  { additionalProperties: false },
+)
+
+/** The same query on the extension hop: the socket is the instance. */
+export const completionQueryRelaySchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("completion.query"), ...completionQueryFields },
+  { additionalProperties: false },
+)
+
+const completionResultsFields: SessionPayload = {
+  requestId: Type.String(),
+  items: Type.Array(completionFileItemSchema),
+  /** The walk had more matches than it returned. */
+  truncated: Type.Boolean(),
+}
+
+/** The extension answers a query: the server stamps the instance on the way back. */
+export const completionResultsEventSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("completion.results"), ...completionResultsFields },
+  { additionalProperties: false },
+)
+
+export const completionResultsSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("completion.results"),
+    instanceId: Type.String(),
+    ...completionResultsFields,
+  },
+  { additionalProperties: false },
+)
+
 export type Cwd = Static<typeof cwdSchema>
 export type Machine = Static<typeof machineSchema>
 export type InstanceState = Static<typeof instanceStateSchema>
@@ -812,6 +950,25 @@ export type HistoryReply =
   | HistoryBlobReply
   | HistoryBlobErrorReply
 
+export type CompletionCommandKind = Static<typeof completionCommandKindSchema>
+export type CompletionCommand = Static<typeof completionCommandSchema>
+export type CompletionModel = Static<typeof completionModelSchema>
+export type CompletionFileItem = Static<typeof completionFileItemSchema>
+export type CompletionListEvent = Static<typeof completionListEventSchema>
+export type CompletionList = Static<typeof completionListSchema>
+export type CompletionListRequest = Static<typeof completionListRequestSchema>
+export type CompletionListRelay = Static<typeof completionListRelaySchema>
+export type CompletionQueryRequest = Static<typeof completionQueryRequestSchema>
+export type CompletionQueryRelay = Static<typeof completionQueryRelaySchema>
+export type CompletionResultsEvent = Static<typeof completionResultsEventSchema>
+export type CompletionResults = Static<typeof completionResultsSchema>
+
+/** What a browser asks a machine to do by relayed request. */
+export type CompletionRequest = CompletionListRelay | CompletionQueryRelay
+
+/** Every request the server relays onto an extension socket. */
+export type RelayedRequest = HistoryRequest | CompletionRequest
+
 export type PromptDisposition = Static<typeof promptDispositionSchema>
 export type StreamingBehavior = Static<typeof streamingBehaviorSchema>
 export type PromptAttachment = Static<typeof promptAttachmentSchema>
@@ -862,6 +1019,8 @@ export type ServerFrame =
   | HistoryPageErrorFrame
   | HistoryBlobFrame
   | HistoryBlobErrorFrame
+  | CompletionList
+  | CompletionResults
 
 export type ClientFrame =
   | HelloWeb
@@ -873,12 +1032,22 @@ export type ClientFrame =
   | HistorySubscribe
   | HistoryPageRequest
   | HistoryBlobRequest
+  | CompletionListRequest
+  | CompletionQueryRequest
 
 /**
  * Every frame an extension may write. Session events only; command responses
  * and history replies are relayed rather than projected.
  */
-export type ExtensionFrame = ClientFrame | SessionEvent | HistoryReply | ResPromptEvent | ResAbortEvent | ResErrorEvent
+export type ExtensionFrame =
+  | ClientFrame
+  | SessionEvent
+  | HistoryReply
+  | ResPromptEvent
+  | ResAbortEvent
+  | ResErrorEvent
+  | CompletionListEvent
+  | CompletionResultsEvent
 
 /** The fields every wire frame shares. Unknown fields are allowed when reading. */
 export interface Envelope {

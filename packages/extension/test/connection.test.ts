@@ -69,6 +69,49 @@ describe("extension connection", () => {
     expect(left).toMatchObject({ instanceId: "extension-instance" })
   })
 
+  test("a relayed completion request reaches onRequest, and an answer goes back to the browser", async () => {
+    server = startServer({
+      token: TOKEN,
+      hostname: "127.0.0.1",
+      port: 0,
+      logLevel: "silent",
+    })
+
+    browser = await openPeer(`ws://127.0.0.1:${server.port}/`, { Origin: server.origin })
+    browser.send({ v: 1, type: "hello", role: "web", protocol: { min: 1, max: 1 } })
+    await browser.waitFor("tree.snapshot")
+
+    const relayed: string[] = []
+    connection = new ExtensionConnection({
+      server: `ws://127.0.0.1:${server.port}`,
+      token: TOKEN,
+      hello: {
+        instanceId: "completion-instance",
+        machine: { id: "machine-1", name: "workstation" },
+        cwd: { path: "/home/dev/project", label: "~/project" },
+        name: "completion",
+      },
+      onRequest: (frame) => {
+        relayed.push(frame.type)
+        if (frame.type !== "completion.query") return
+        connection?.sendFrame({
+          v: 1,
+          type: "completion.results",
+          requestId: String(frame.requestId),
+          items: [{ path: "src/main.ts", label: "main.ts", isDirectory: false }],
+          truncated: false,
+        })
+      },
+    })
+    connection.start()
+    await browser.waitFor("instance.joined")
+
+    browser.send({ v: 1, type: "completion.query", instanceId: "completion-instance", requestId: "q1", prefix: "src" })
+    const results = await browser.waitFor("completion.results")
+    expect(relayed).toEqual(["completion.query"])
+    expect(results).toMatchObject({ instanceId: "completion-instance", requestId: "q1" })
+  })
+
   test("heartbeats keep the instance live past the stale window", async () => {
     server = startServer({
       token: TOKEN,

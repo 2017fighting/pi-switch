@@ -2,6 +2,7 @@ import type { HistoryBlobPart, InstanceView, RecordBlock, TranscriptRecord } fro
 import { useLayoutEffect, useRef } from "react"
 import { Composer, type ComposerNotice } from "./ComposerView"
 import { composerActions, type ComposerAction } from "./composer"
+import type { FileCompletion, InstanceCompletion } from "./completion"
 import {
   bodyKey,
   toolSummary,
@@ -337,6 +338,12 @@ export interface TranscriptPaneProps {
   onPrompt?(action: ComposerAction, text: string): void
   onAbort?(): void
   composerNotice?: ComposerNotice
+  /** The instance's bounded command/model/thinking lists, for `/`. */
+  completion?: InstanceCompletion
+  /** The answer to the current `@` query, if one is open. */
+  fileCompletion?: FileCompletion
+  /** Ask the machine to walk its cwd for one `@` prefix. */
+  onQueryFiles?(prefix: string): void
   /** Page the next slab of older history in. */
   onLoadOlder?(): void
   /** Fetch a capped body by entry id. */
@@ -351,6 +358,9 @@ export function TranscriptPane({
   onPrompt,
   onAbort,
   composerNotice,
+  completion,
+  fileCompletion,
+  onQueryFiles,
   onLoadOlder,
   onFetchBody,
 }: TranscriptPaneProps) {
@@ -455,6 +465,9 @@ export function TranscriptPane({
           queue={transcript.queue}
           disabled={instance.state !== "live"}
           {...(composerNotice ? { notice: composerNotice } : {})}
+          {...(completion ? { completion } : {})}
+          {...(fileCompletion ? { fileCompletion } : {})}
+          {...(onQueryFiles ? { onQueryFiles } : {})}
           onSend={onPrompt}
           onAbort={onAbort ?? (() => {})}
         />
