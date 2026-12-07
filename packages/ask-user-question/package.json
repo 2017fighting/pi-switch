@@ -39,6 +39,7 @@
   },
   "devDependencies": {
     "@piswitch/extension": "workspace:*",
+    "@piswitch/protocol": "workspace:*",
     "@piswitch/server": "workspace:*"
   },
   "peerDependencies": {
