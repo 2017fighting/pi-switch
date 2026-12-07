@@ -380,6 +380,71 @@ export const resSessionListSchema = Type.Object(
   { additionalProperties: false },
 )
 
+// --- configuration commands (#25): model, thinking, compaction, naming, settings ---
+
+/** The everyday configuration a person reaches for on a phone. */
+export const configActionSchema = Type.Union([
+  Type.Literal("model"),
+  Type.Literal("thinking"),
+  Type.Literal("compact"),
+  Type.Literal("name"),
+  Type.Literal("settings"),
+])
+
+export type ConfigAction = Static<typeof configActionSchema>
+
+const configRequestFields = {
+  requestId: Type.String(),
+  action: configActionSchema,
+  /** `provider/model` for `model`, a level for `thinking`, a name for `name`. */
+  value: Type.Optional(Type.String()),
+  /** Free text for `compact`. */
+  instructions: Type.Optional(Type.String()),
+}
+
+export const cmdConfigRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("cmd.config"),
+    instanceId: Type.String(),
+    ...configRequestFields,
+  },
+  { additionalProperties: false },
+)
+
+export const cmdConfigSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("cmd.config"), ...configRequestFields },
+  { additionalProperties: false },
+)
+
+const configOutcomeFields = {
+  requestId: Type.String(),
+  action: configActionSchema,
+  ok: Type.Boolean(),
+  /** Why it failed, when it did. */
+  error: Type.Optional(Type.String()),
+  /** The value now in effect (`model`, `thinking`, `name`). */
+  value: Type.Optional(Type.String()),
+  /** The `/settings` readout: redacted JSON text, so the schema stays flat. */
+  settingsText: Type.Optional(Type.String()),
+}
+
+/** What the extension reports, before the server stamps it. */
+export const resConfigEventSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("res.config"), ...configOutcomeFields },
+  { additionalProperties: false },
+)
+
+export const resConfigSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("res.config"),
+    instanceId: Type.String(),
+    ...configOutcomeFields,
+  },
+  { additionalProperties: false },
+)
+
 /**
  * One entry of the session tree a `/tree` picker moves around in. `depth` is how
  * deep the entry sits in pi's tree, so a picker can indent a branch; `preview`
@@ -1161,6 +1226,10 @@ export type CmdSessionTreeRequest = Static<typeof cmdSessionTreeRequestSchema>
 export type CmdSessionTree = Static<typeof cmdSessionTreeSchema>
 export type ResSessionTreeEvent = Static<typeof resSessionTreeEventSchema>
 export type ResSessionTree = Static<typeof resSessionTreeSchema>
+export type CmdConfig = Static<typeof cmdConfigSchema>
+export type CmdConfigRequest = Static<typeof cmdConfigRequestSchema>
+export type ResConfig = Static<typeof resConfigSchema>
+export type ResConfigEvent = Static<typeof resConfigEventSchema>
 
 export type CompletionCommandKind = Static<typeof completionCommandKindSchema>
 export type CompletionCommand = Static<typeof completionCommandSchema>
@@ -1197,13 +1266,13 @@ export type ResError = Static<typeof resErrorSchema>
 export type OriginMarker = Static<typeof originMarkerSchema>
 
 /** A command relayed from the browser hop to an extension socket. */
-export type CommandFrame = CmdPrompt | CmdAbort | CmdSession | CmdSessionList | CmdSessionTree
+export type CommandFrame = CmdPrompt | CmdAbort | CmdSession | CmdSessionList | CmdSessionTree | CmdConfig
 
 /** A response relayed from an extension socket back to the browser that asked. */
-export type ResponseFrame = ResPrompt | ResAbort | ResError | ResSession | ResSessionList | ResSessionTree
+export type ResponseFrame = ResPrompt | ResAbort | ResError | ResSession | ResSessionList | ResSessionTree | ResConfig
 
 /** A command a browser writes and the server relays: the browser hop carries the instance. */
-export type CommandRequest = CmdPromptRequest | CmdAbortRequest | CmdSessionRequest | CmdSessionListRequest | CmdSessionTreeRequest
+export type CommandRequest = CmdPromptRequest | CmdAbortRequest | CmdSessionRequest | CmdSessionListRequest | CmdSessionTreeRequest | CmdConfigRequest
 
 /** Every projected session frame, as the server fans it out to web clients. */
 export type SessionFrame =
@@ -1263,6 +1332,7 @@ export type ExtensionFrame =
   | ResSessionEvent
   | ResSessionListEvent
   | ResSessionTreeEvent
+  | ResConfigEvent
   | CompletionListEvent
   | CompletionResultsEvent
 

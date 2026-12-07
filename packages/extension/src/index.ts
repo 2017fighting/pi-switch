@@ -3,6 +3,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { PROTOCOL_VERSION, type SessionSummary } from "@piswitch/protocol"
 import { LIFECYCLE_COMMAND, createCommandContextRelay } from "./command-context"
 import { CommandBridge } from "./commands"
+import { ConfigBridge } from "./config-commands"
 import { CompletionBridge, supportedThinkingLevels } from "./completion"
 import { ExtensionConnection } from "./connection"
 import { configFile, loadOrCreateConfig, resolveToken } from "./config"
@@ -70,6 +71,7 @@ export default function piSwitch(pi: ExtensionAPI) {
   let commands: CommandBridge | undefined
   let history: HistoryBridge | undefined
   let lifecycle: LifecycleBridge | undefined
+  let config: ConfigBridge | undefined
   let completion: CompletionBridge | undefined
   /** The live context of the bound session: where `history.page` reads from. */
   let sessionContext: ExtensionContext | undefined
@@ -163,6 +165,7 @@ export default function piSwitch(pi: ExtensionAPI) {
       onCommand: (frame) => {
         commands?.handleFrame(frame)
         void lifecycle?.handleFrame(frame)
+        void config?.handleFrame(frame)
       },
       onLog: note,
       onOpen: () => {
@@ -198,6 +201,26 @@ export default function piSwitch(pi: ExtensionAPI) {
     history = new HistoryBridge({
       read: () => sessionContext?.sessionManager,
       send: (reply) => established.reply(reply),
+    })
+    config = new ConfigBridge({
+      target: {
+        setModel: async (reference) => {
+          const slash = reference.indexOf("/")
+          if (slash <= 0) return false
+          const model = ctx.modelRegistry.find(reference.slice(0, slash), reference.slice(slash + 1))
+          if (!model) return false
+          return pi.setModel(model)
+        },
+        setThinkingLevel: (level) => {
+          if (!supportedThinkingLevels(ctx.model).includes(level)) return false
+          pi.setThinkingLevel(level as Parameters<typeof pi.setThinkingLevel>[0])
+          return true
+        },
+        setSessionName: (name) => pi.setSessionName(name),
+        compact: (instructions) => ctx.compact(instructions ? { customInstructions: instructions } : undefined),
+        settings: () => pi.getSettings(),
+      },
+      send: (frame) => established.sendFrame(frame),
     })
     lifecycle = new LifecycleBridge({
       target: {

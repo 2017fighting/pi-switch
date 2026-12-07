@@ -9,6 +9,7 @@ import {
   cmdSessionListRequestSchema,
   cmdSessionRequestSchema,
   cmdSessionTreeRequestSchema,
+  cmdConfigRequestSchema,
   completionListEventSchema,
   completionListRequestSchema,
   completionQueryRelaySchema,
@@ -34,9 +35,12 @@ import {
   resSessionEventSchema,
   resSessionListEventSchema,
   resSessionTreeEventSchema,
+  resConfigEventSchema,
   sessionEventSchemaFor,
   type CmdAbort,
   type CmdAbortRequest,
+  type CmdConfig,
+  type CmdConfigRequest,
   type CmdPrompt,
   type CmdPromptRequest,
   type CmdSession,
@@ -61,6 +65,7 @@ import {
   type ResPromptEvent,
   type ResSessionEvent,
   type ResSessionListEvent,
+  type ResConfigEvent,
   type ResSessionTreeEvent,
   type ServerFrame,
   type SessionEvent,
@@ -499,6 +504,23 @@ export function startServer(options: ServerOptions): RunningServer {
       if (!hub.command(request.instanceId, command, reply)) {
         rejectVanishedInstance(socket, request.instanceId, request.requestId)
       }
+      return
+    }
+
+    if (frame.type === "cmd.config") {
+      if (!checkRead(cmdConfigRequestSchema, frame)) return
+      const request = frame as unknown as CmdConfigRequest
+      const command: CmdConfig = {
+        v: 1,
+        type: "cmd.config",
+        requestId: request.requestId,
+        action: request.action,
+        ...(request.value ? { value: request.value } : {}),
+        ...(request.instructions ? { instructions: request.instructions } : {}),
+      }
+      if (!hub.command(request.instanceId, command, reply)) {
+        rejectVanishedInstance(socket, request.instanceId, request.requestId)
+      }
     }
   }
 
@@ -573,6 +595,23 @@ export function startServer(options: ServerOptions): RunningServer {
         requestId: event.requestId,
         leafId: event.leafId,
         entries: event.entries,
+      })
+      return
+    }
+
+    if (frame.type === "res.config") {
+      if (!checkRead(resConfigEventSchema, frame)) return
+      const event = frame as unknown as ResConfigEvent
+      hub.respond({
+        v: 1,
+        type: "res.config",
+        instanceId,
+        requestId: event.requestId,
+        action: event.action,
+        ok: event.ok,
+        ...(event.error !== undefined ? { error: event.error } : {}),
+        ...(event.value !== undefined ? { value: event.value } : {}),
+        ...(event.settingsText !== undefined ? { settingsText: event.settingsText } : {}),
       })
     }
   }
