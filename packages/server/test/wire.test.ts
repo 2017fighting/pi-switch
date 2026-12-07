@@ -3,9 +3,17 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { startServer, type ServerOptions, type RunningServer } from "../src/server"
+import { indexEmbeddedWeb, type EmbeddedFile, type WebAssets } from "../src/web-assets"
 import { openPeer, rawUpgradeRequest, type Peer } from "./helpers"
 
 const TEST_TOKEN = "{{SECRET_k3n8f2q9}}"
+
+/** A file as `bun build --compile --asset` embeds it: bytes plus the path they came from. */
+function embeddedFile(name: string, type: string, body: string): EmbeddedFile {
+  const blob = new Blob([body], { type }) as EmbeddedFile
+  Object.defineProperty(blob, "name", { value: name })
+  return blob
+}
 
 /** One projected record, the shape the extension writes for `session.message`. */
 function record(entryId: string, text: string, sequence: number): Record<string, unknown> {
@@ -35,6 +43,8 @@ interface TestOptions {
   staleAfterMs?: number
   goneAfterMs?: number
   allowOrigins?: string[]
+  /** A compiled binary's embedded build, standing in for what `Bun.embeddedFiles` carries. */
+  webAssets?: WebAssets
 }
 
 async function createContext(options: TestOptions = {}): Promise<TestContext> {
@@ -51,6 +61,7 @@ async function createContext(options: TestOptions = {}): Promise<TestContext> {
     staleAfterMs: options.staleAfterMs ?? 30_000,
     goneAfterMs: options.goneAfterMs ?? 300_000,
     allowOrigins: options.allowOrigins ?? [],
+    ...(options.webAssets ? { webAssets: options.webAssets } : {}),
     logLevel: "silent",
   }
   const server = startServer(serverOptions)
@@ -128,6 +139,34 @@ describe("server HTTP surface", () => {
     expect(asset.status).toBe(200)
     expect(await asset.text()).toContain("pi-switch")
   })
+
+  withServer(
+    "a compiled binary serves its embedded web build, and a missing file is still a 404",
+    {
+      webAssets: indexEmbeddedWeb([
+        embeddedFile("dist/index.html", "text/html;charset=utf-8", "<!doctype html><title>PiSwitch embedded</title>"),
+        embeddedFile("dist/assets/app.js", "text/javascript;charset=utf-8", "console.log('embedded')"),
+      ]),
+    },
+    async ({ server }) => {
+      const root = await fetch(`${server.httpUrl}/`)
+      expect(root.status).toBe(200)
+      expect(root.headers.get("content-type")).toContain("text/html")
+      expect(await root.text()).toContain("PiSwitch embedded")
+
+      const asset = await fetch(`${server.httpUrl}/assets/app.js`)
+      expect(asset.headers.get("content-type")).toContain("text/javascript")
+      expect(await asset.text()).toContain("embedded")
+
+      // A dev build sits on disk in the test fixture; the embedded one must not
+      // fall through to it, or a binary could serve a stale neighbouring build.
+      const deep = await fetch(`${server.httpUrl}/some/deep/route`)
+      expect(await deep.text()).toContain("PiSwitch embedded")
+
+      const missing = await fetch(`${server.httpUrl}/assets/not-there.js`)
+      expect(missing.status).toBe(404)
+    },
+  )
 
   withServer("refuses a bad token before any frame", {}, async ({ server }) => {
     const response = await rawUpgradeRequest(server.port, "/ext", {

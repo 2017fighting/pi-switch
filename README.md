@@ -53,7 +53,24 @@ The extension side reads `~/.pi/agent/pi-switch.json` — relocated by
 The token comes from `PISWITCH_TOKEN` when that is set and from the file's
 `token` otherwise, so one machine can point at one server without exporting a
 variable in every shell. The machine id is minted once; every pi instance on that
-machine reads the same file, which is also how a machine rename reaches them.
+machine reads the same file, which is also how a machine rename reaches them:
+`pi /piswitch-machine <name>` rewrites it, and each pi announces the new name on
+its next heartbeat, no restart needed.
+
+### A single binary
+
+`bun run build` emits the web build under `packages/web/dist` and bundles the
+server; the server reads the SPA from disk in development. For deployment,
+`bun run build:binary` compiles one executable with the web build embedded:
+
+```sh
+bun run build:binary
+PISWITCH_TOKEN=… ./packages/server/dist/piswitch --host 127.0.0.1 --port 7777
+```
+
+The compiled server serves its embedded assets when it has them and falls back
+to `--web-dist` on disk otherwise, so the same code serves both a binary and a
+dev checkout.
 
 ## Deployment notes
 

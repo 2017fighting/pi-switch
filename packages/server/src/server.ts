@@ -88,6 +88,7 @@ import {
 import { FanoutSocket, FANOUT_DROP_AFTER_MS, FANOUT_PAUSE_BYTES } from "./backpressure"
 import { createHub, type Hub, type HubClient } from "./hub"
 import { createServerTransport, type ServerTransportSocket } from "./transport"
+import { embeddedWebAssets, type EmbeddedFile, type WebAssets } from "./web-assets"
 
 export { createHub } from "./hub"
 export type { Hub, HubClient, InstanceRegistration } from "./hub"
@@ -100,6 +101,12 @@ export interface ServerOptions {
   allowOrigins?: string[]
   /** Directory containing the built web app (`index.html` + assets). */
   webDistDir?: string
+  /**
+   * The web build inside this process, from `Bun.embeddedFiles` of a compiled
+   * binary. Defaults to what this process carries, so a `build:binary` needs no
+   * flag; passing `undefined` explicitly keeps the disk fallback.
+   */
+  webAssets?: WebAssets | undefined
   /** Defaults to 30 s: three missed 10 s heartbeats. */
   staleAfterMs?: number
   /** Defaults to 5 min stale before gone. */
@@ -181,6 +188,7 @@ export function startServer(options: ServerOptions): RunningServer {
   const hostname = options.hostname ?? "127.0.0.1"
   const allowOrigins = options.allowOrigins ?? []
   const webDistDir = options.webDistDir ?? new URL("../../web/dist", import.meta.url).pathname
+  const embeddedWeb = "webAssets" in options ? options.webAssets : embeddedWebAssets(Bun.embeddedFiles as EmbeddedFile[] | undefined)
   const logLevel = options.logLevel ?? "info"
   const startedAt = Date.now()
 
@@ -221,6 +229,16 @@ export function startServer(options: ServerOptions): RunningServer {
     }
 
     const relative = segments.length === 0 ? "index.html" : segments.join("/")
+
+    // A compiled binary carries the web build inside it; a dev run has none and
+    // reads `--web-dist` from disk. The compiled copy is complete, so it never
+    // half-falls-back to a directory that may hold a stale build.
+    if (embeddedWeb) {
+      const embedded = embeddedWeb.get(relative) ?? (/\.[^/]+$/.test(relative) ? undefined : embeddedWeb.index)
+      if (!embedded) return new Response("Not found", { status: 404 })
+      return new Response(embedded, { headers: { "content-type": contentType(embedded.type) } })
+    }
+
     const candidate = Bun.file(`${webDistDir}/${relative}`)
     if (await candidate.exists()) {
       return new Response(candidate, { headers: { "content-type": contentType(candidate.type) } })
