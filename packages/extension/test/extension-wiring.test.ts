@@ -31,6 +31,7 @@ describe("the extension's event wiring", () => {
       "session_compact",
       "session_compact_failed",
       "thinking_level_select",
+      "input",
     ]) {
       expect(subscribed).toContain(event)
     }

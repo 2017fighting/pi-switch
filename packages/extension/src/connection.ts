@@ -2,6 +2,8 @@ import {
   PROTOCOL_VERSION,
   encodeFrame,
   readFrame,
+  type Envelope,
+  type ExtensionFrame,
   type Heartbeat,
   type HelloExtension,
   type InstanceUpdateRequest,
@@ -17,6 +19,8 @@ export interface ExtensionConnectionOptions {
   token: string
   hello: ExtensionHello
   heartbeatMs?: number
+  /** A command the server relayed to this instance's socket. */
+  onCommand?: (frame: Envelope) => void
   onLog?: (message: string) => void
 }
 
@@ -80,6 +84,10 @@ export class ExtensionConnection {
       }
       if (read.frame.type === "hello" && read.frame.ok === false) {
         this.#log(`server refused ${this.#options.hello.instanceId}: ${String(read.frame.code)}`)
+        return
+      }
+      if (read.frame.type.startsWith("cmd.")) {
+        this.#options.onCommand?.(read.frame)
       }
     }
 
@@ -111,8 +119,13 @@ export class ExtensionConnection {
    * frame is written without either; nothing is buffered while disconnected.
    */
   sendEvent(event: SessionEvent): void {
+    this.sendFrame(event)
+  }
+
+  /** An extension-written frame outside the projected session family, such as a response. */
+  sendFrame(frame: ExtensionFrame): void {
     if (!this.#socket || this.#socket.readyState !== WebSocket.OPEN) return
-    this.#socket.send(encodeFrame(event))
+    this.#socket.send(encodeFrame(frame))
   }
 
   /** Close cleanly, so the server skips stale and removes the instance now. */

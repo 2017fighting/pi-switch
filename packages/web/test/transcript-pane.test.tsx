@@ -102,3 +102,27 @@ describe("the transcript renders what the wire carries", () => {
     expect(render(emptyTranscript)).toContain("Waiting for the first message")
   })
 })
+
+describe("origin in the transcript", () => {
+  test("a message sent from the web keeps its badge", () => {
+    const html = render({
+      items: [
+        {
+          id: "1",
+          kind: "message",
+          record: {
+            kind: "message",
+            role: "user",
+            at: 1,
+            origin: "web",
+            blocks: [{ type: "text", text: "sent from the browser" }],
+          },
+        },
+      ],
+      run: "idle",
+      queue: { steering: [], followUp: [] },
+    })
+    expect(html).toContain('data-origin="web"')
+    expect(html).toContain("sent from the browser")
+  })
+})

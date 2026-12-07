@@ -259,3 +259,164 @@ describe("server wire: liveness", () => {
     expect(browser.messages.some((message) => message.type === "instance.stale")).toBe(false)
   })
 })
+
+describe("server wire: commands", () => {
+  withServer("a prompt reaches the extension without the instance id and its disposition comes back", {}, async (ctx) => {
+    const browser = await ctx.browser()
+    await browser.waitFor("tree.snapshot")
+    const extension = await ctx.extension()
+    await browser.waitFor("instance.joined")
+
+    browser.send({
+      v: 1,
+      type: "cmd.prompt",
+      instanceId: "instance-1",
+      requestId: "request-1",
+      text: "run the tests",
+      expand: true,
+    })
+
+    const command = await extension.waitFor("cmd.prompt")
+    expect(command).toEqual({
+      v: 1,
+      type: "cmd.prompt",
+      requestId: "request-1",
+      text: "run the tests",
+      expand: true,
+    })
+    expect(command.instanceId).toBeUndefined()
+
+    extension.send({ v: 1, type: "res.prompt", requestId: "request-1", ok: true, disposition: "started" })
+    const response = await browser.waitFor("res.prompt")
+    expect(response).toEqual({
+      v: 1,
+      type: "res.prompt",
+      instanceId: "instance-1",
+      requestId: "request-1",
+      ok: true,
+      disposition: "started",
+    })
+  })
+
+  withServer("steer and follow-up keep the browser's choice", {}, async (ctx) => {
+    const browser = await ctx.browser()
+    await browser.waitFor("tree.snapshot")
+    const extension = await ctx.extension()
+    await browser.waitFor("instance.joined")
+
+    browser.send({
+      v: 1,
+      type: "cmd.prompt",
+      instanceId: "instance-1",
+      requestId: "steer-1",
+      text: "correct course",
+      streamingBehavior: "steer",
+      expand: true,
+    })
+    browser.send({
+      v: 1,
+      type: "cmd.prompt",
+      instanceId: "instance-1",
+      requestId: "follow-1",
+      text: "then run the tests",
+      streamingBehavior: "followUp",
+      expand: true,
+    })
+
+    const steer = await extension.waitFor("cmd.prompt")
+    const follow = await extension.waitFor("cmd.prompt")
+    expect(steer).toMatchObject({ requestId: "steer-1", streamingBehavior: "steer" })
+    expect(follow).toMatchObject({ requestId: "follow-1", streamingBehavior: "followUp" })
+
+    extension.send({ v: 1, type: "res.prompt", requestId: "steer-1", ok: true, disposition: "queued" })
+    extension.send({ v: 1, type: "res.prompt", requestId: "follow-1", ok: true, disposition: "queued" })
+    expect(await browser.waitFor("res.prompt")).toMatchObject({ requestId: "steer-1", disposition: "queued" })
+    expect(await browser.waitFor("res.prompt")).toMatchObject({ requestId: "follow-1", disposition: "queued" })
+  })
+
+  withServer("an abort is relayed and answered", {}, async (ctx) => {
+    const browser = await ctx.browser()
+    await browser.waitFor("tree.snapshot")
+    const extension = await ctx.extension()
+    await browser.waitFor("instance.joined")
+
+    browser.send({ v: 1, type: "cmd.abort", instanceId: "instance-1", requestId: "abort-1" })
+    const command = await extension.waitFor("cmd.abort")
+    expect(command).toEqual({ v: 1, type: "cmd.abort", requestId: "abort-1" })
+
+    extension.send({ v: 1, type: "res.abort", requestId: "abort-1", ok: true })
+    expect(await browser.waitFor("res.abort")).toEqual({
+      v: 1,
+      type: "res.abort",
+      instanceId: "instance-1",
+      requestId: "abort-1",
+      ok: true,
+    })
+
+    // pi's own settled run is how the browser sees the abort land.
+    extension.send({ v: 1, type: "session.run", phase: "settled", aborted: true })
+    expect(await browser.waitFor("session.run")).toMatchObject({
+      instanceId: "instance-1",
+      phase: "settled",
+      aborted: true,
+    })
+  })
+
+  withServer("a command to a vanished instance fails fast with instance_not_found", {}, async (ctx) => {
+    const browser = await ctx.browser()
+    await browser.waitFor("tree.snapshot")
+
+    browser.send({
+      v: 1,
+      type: "cmd.prompt",
+      instanceId: "gone-instance",
+      requestId: "request-gone",
+      text: "hello?",
+      expand: true,
+    })
+
+    expect(await browser.waitFor("res.error")).toEqual({
+      v: 1,
+      type: "res.error",
+      instanceId: "gone-instance",
+      requestId: "request-gone",
+      code: "instance_not_found",
+    })
+  })
+
+  withServer("a command to an instance that has left fails fast", {}, async (ctx) => {
+    const browser = await ctx.browser()
+    await browser.waitFor("tree.snapshot")
+    const extension = await ctx.extension()
+    await browser.waitFor("instance.joined")
+    extension.close()
+    await browser.waitFor("instance.left")
+
+    browser.send({ v: 1, type: "cmd.abort", instanceId: "instance-1", requestId: "abort-gone" })
+    expect(await browser.waitFor("res.error")).toMatchObject({
+      instanceId: "instance-1",
+      requestId: "abort-gone",
+      code: "instance_not_found",
+    })
+  })
+})
+
+describe("server wire: the live queue", () => {
+  withServer("a queue frame reaches the browser stamped with its instance", {}, async (ctx) => {
+    const browser = await ctx.browser()
+    await browser.waitFor("tree.snapshot")
+    const extension = await ctx.extension()
+    await browser.waitFor("instance.joined")
+
+    extension.send({ v: 1, type: "session.queue", steering: ["left a bit"], followUp: ["then this"] })
+    const frame = await browser.waitFor("session.queue")
+    expect(frame).toMatchObject({
+      v: 1,
+      type: "session.queue",
+      instanceId: "instance-1",
+      steering: ["left a bit"],
+      followUp: ["then this"],
+    })
+    expect(Number.isInteger(frame.seq)).toBe(true)
+  })
+})

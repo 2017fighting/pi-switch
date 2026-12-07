@@ -114,6 +114,147 @@ export const protocolRangeSchema = Type.Object(
   { additionalProperties: false },
 )
 
+/**
+ * How pi took a prompt, forwarded verbatim from pi's own `PromptDisposition`:
+ * `started` opened a run, `queued` joined a run already streaming, and
+ * `handled` was consumed by an extension command before it became a message.
+ */
+export const promptDispositionSchema = Type.Union([
+  Type.Literal("started"),
+  Type.Literal("queued"),
+  Type.Literal("handled"),
+])
+
+/** What pi does with a prompt that arrives during a run. */
+export const streamingBehaviorSchema = Type.Union([Type.Literal("steer"), Type.Literal("followUp")])
+
+/** One image the browser attaches to a prompt; pi's own `ImageContent` shape. */
+export const promptAttachmentSchema = Type.Object(
+  {
+    type: Type.Literal("image"),
+    data: Type.String(),
+    mimeType: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
+const promptFields: SessionPayload = {
+  requestId: Type.String(),
+  text: Type.String(),
+  attachments: Type.Optional(Type.Array(promptAttachmentSchema)),
+  streamingBehavior: Type.Optional(streamingBehaviorSchema),
+  expand: Type.Literal(true),
+}
+
+/** A web request: the browser hop carries the target instance. */
+export const cmdPromptRequestSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("cmd.prompt"), instanceId: Type.String(), ...promptFields },
+  { additionalProperties: false },
+)
+
+/** The same prompt on the extension hop: the socket is the instance. */
+export const cmdPromptSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("cmd.prompt"), ...promptFields },
+  { additionalProperties: false },
+)
+
+const abortFields: SessionPayload = { requestId: Type.String() }
+
+export const cmdAbortRequestSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("cmd.abort"), instanceId: Type.String(), ...abortFields },
+  { additionalProperties: false },
+)
+
+export const cmdAbortSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("cmd.abort"), ...abortFields },
+  { additionalProperties: false },
+)
+
+/** An extension response before the server stamps the instance and the reply target. */
+export const resPromptEventSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("res.prompt"),
+    requestId: Type.String(),
+    ok: Type.Literal(true),
+    disposition: promptDispositionSchema,
+  },
+  { additionalProperties: false },
+)
+
+export const resAbortEventSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("res.abort"),
+    requestId: Type.String(),
+    ok: Type.Boolean(),
+  },
+  { additionalProperties: false },
+)
+
+export const resErrorEventSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("res.error"),
+    requestId: Type.String(),
+    code: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
+const responseFields: SessionPayload = { requestId: Type.String() }
+
+/** The server fans a response out stamped with the instance it was answered for. */
+export const resPromptSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("res.prompt"),
+    instanceId: Type.String(),
+    ...responseFields,
+    ok: Type.Literal(true),
+    disposition: promptDispositionSchema,
+  },
+  { additionalProperties: false },
+)
+
+export const resAbortSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("res.abort"),
+    instanceId: Type.String(),
+    ...responseFields,
+    ok: Type.Boolean(),
+  },
+  { additionalProperties: false },
+)
+
+export const resErrorSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("res.error"),
+    instanceId: Type.String(),
+    ...responseFields,
+    code: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
+/**
+ * The `piswitch:origin` marker persists which window sent one user message.
+ * It is metadata in the session file: written after the user entry exists and
+ * naming that entry, and never projected as a transcript record (#16 reads it).
+ */
+export const ORIGIN_MARKER_TYPE = "piswitch:origin"
+
+export const originMarkerSchema = Type.Object(
+  {
+    requestId: Type.String(),
+    origin: Type.Literal("web"),
+    entryId: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
 export const helloWebSchema = Type.Object(
   {
     v: Type.Literal(PROTOCOL_VERSION),
@@ -427,6 +568,27 @@ export type SessionCompaction = Static<typeof sessionCompactionSchema>
 export type SessionQueue = Static<typeof sessionQueueSchema>
 export type SessionThinkingLevel = Static<typeof sessionThinkingLevelSchema>
 
+export type PromptDisposition = Static<typeof promptDispositionSchema>
+export type StreamingBehavior = Static<typeof streamingBehaviorSchema>
+export type PromptAttachment = Static<typeof promptAttachmentSchema>
+export type CmdPromptRequest = Static<typeof cmdPromptRequestSchema>
+export type CmdPrompt = Static<typeof cmdPromptSchema>
+export type CmdAbortRequest = Static<typeof cmdAbortRequestSchema>
+export type CmdAbort = Static<typeof cmdAbortSchema>
+export type ResPromptEvent = Static<typeof resPromptEventSchema>
+export type ResAbortEvent = Static<typeof resAbortEventSchema>
+export type ResErrorEvent = Static<typeof resErrorEventSchema>
+export type ResPrompt = Static<typeof resPromptSchema>
+export type ResAbort = Static<typeof resAbortSchema>
+export type ResError = Static<typeof resErrorSchema>
+export type OriginMarker = Static<typeof originMarkerSchema>
+
+/** A command relayed from the browser hop to an extension socket. */
+export type CommandFrame = CmdPrompt | CmdAbort
+
+/** A response relayed from an extension socket back to the browser that asked. */
+export type ResponseFrame = ResPrompt | ResAbort | ResError
+
 /** Every projected session frame, as the server fans it out to web clients. */
 export type SessionFrame =
   | SessionMessageDelta
@@ -448,11 +610,12 @@ export type ServerFrame =
   | InstanceLeft
   | HelloRejected
   | SessionFrame
+  | ResponseFrame
 
-export type ClientFrame = HelloWeb | HelloExtension | Heartbeat | InstanceUpdateRequest
+export type ClientFrame = HelloWeb | HelloExtension | Heartbeat | InstanceUpdateRequest | CmdPromptRequest | CmdAbortRequest
 
-/** Every frame the extension may write; session events are projected, not forwarded. */
-export type ExtensionFrame = ClientFrame | SessionEvent
+/** Every frame an extension may write; session events are projected, not forwarded. */
+export type ExtensionFrame = ClientFrame | SessionEvent | ResPromptEvent | ResAbortEvent | ResErrorEvent
 
 /** The fields every wire frame shares. Unknown fields are allowed when reading. */
 export interface Envelope {
@@ -514,7 +677,7 @@ export function checkWrite<T extends TSchema>(schema: T, value: unknown): value 
   return Value.Check(schema, value)
 }
 
-export function encodeFrame(frame: ServerFrame | ExtensionFrame): string {
+export function encodeFrame(frame: ServerFrame | ExtensionFrame | CommandFrame): string {
   return JSON.stringify(frame)
 }
 

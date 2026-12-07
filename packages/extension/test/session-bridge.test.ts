@@ -152,3 +152,28 @@ describe("the session bridge", () => {
     ])
   })
 })
+
+describe("origin on a projected message", () => {
+  test("a web-sent user message reaches the browser marked as web", () => {
+    const frames = scripted([
+      {
+        type: "message_end",
+        message: { role: "user", content: "from the browser", timestamp: 1 },
+        origin: "web",
+      },
+    ])
+    expect(frames).toEqual([
+      {
+        v: 1,
+        type: "session.message",
+        record: {
+          kind: "message",
+          role: "user",
+          at: 1,
+          origin: "web",
+          blocks: [{ type: "text", text: "from the browser" }],
+        },
+      },
+    ])
+  })
+})

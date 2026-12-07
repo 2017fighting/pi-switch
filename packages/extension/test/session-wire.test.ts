@@ -223,3 +223,60 @@ describe("a scripted extension through the real server", () => {
     expect(received.map((frame) => frame.type)).not.toContain("auto_retry_start")
   })
 })
+
+describe("a command relayed through the real connection", () => {
+  test("the browser's prompt reaches the extension and the response finds the browser", async () => {
+    server = startServer({ token: TOKEN, hostname: "127.0.0.1", port: 0, logLevel: "silent" })
+
+    browser = await openPeer(`ws://127.0.0.1:${server.port}/`, { Origin: server.origin })
+    browser.send({ v: 1, type: "hello", role: "web", protocol: { min: 1, max: 1 } })
+    await browser.waitFor("tree.snapshot")
+
+    const commands: Envelope[] = []
+    connection = new ExtensionConnection({
+      server: `ws://127.0.0.1:${server.port}`,
+      token: TOKEN,
+      hello: {
+        instanceId: "command-instance",
+        machine: { id: "machine-1", name: "workstation" },
+        cwd: { path: "/home/dev/project", label: "~/project" },
+        name: "command-target",
+      },
+      onCommand: (frame) => {
+        commands.push(frame)
+        connection?.sendFrame({
+          v: 1,
+          type: "res.prompt",
+          requestId: String(frame.requestId),
+          ok: true,
+          disposition: "queued",
+        })
+      },
+    })
+    connection.start()
+    await browser.waitFor("instance.joined")
+
+    browser.send({
+      v: 1,
+      type: "cmd.prompt",
+      instanceId: "command-instance",
+      requestId: "r1",
+      text: "steer it",
+      streamingBehavior: "steer",
+      expand: true,
+    })
+
+    const response = await browser.waitFor("res.prompt")
+    expect(commands).toHaveLength(1)
+    expect(commands[0]).toMatchObject({ type: "cmd.prompt", requestId: "r1", text: "steer it" })
+    expect(commands[0]?.instanceId).toBeUndefined()
+    expect(response).toEqual({
+      v: 1,
+      type: "res.prompt",
+      instanceId: "command-instance",
+      requestId: "r1",
+      ok: true,
+      disposition: "queued",
+    })
+  })
+})

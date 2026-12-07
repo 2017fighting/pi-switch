@@ -1,5 +1,7 @@
 import type { InstanceView, RecordBlock, TranscriptRecord } from "@piswitch/protocol"
 import { useEffect, useRef } from "react"
+import { Composer, type ComposerNotice } from "./ComposerView"
+import { composerActions, type ComposerAction } from "./composer"
 import { toolSummary, type StreamingTurn, type TranscriptItem, type TranscriptState } from "./transcript"
 
 const ROLE_LABEL: Record<string, string> = {
@@ -199,10 +201,21 @@ export interface TranscriptPaneProps {
   instance: InstanceView
   transcript: TranscriptState
   onClose(): void
+  /** Omitted by the static render tests; the app always supplies both. */
+  onPrompt?(action: ComposerAction, text: string): void
+  onAbort?(): void
+  composerNotice?: ComposerNotice
 }
 
 /** The transcript is a bounded scrollport with a floor: #12's layout rules. */
-export function TranscriptPane({ instance, transcript, onClose }: TranscriptPaneProps) {
+export function TranscriptPane({
+  instance,
+  transcript,
+  onClose,
+  onPrompt,
+  onAbort,
+  composerNotice,
+}: TranscriptPaneProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -245,6 +258,18 @@ export function TranscriptPane({ instance, transcript, onClose }: TranscriptPane
           {transcript.streaming ? <StreamingCard stream={transcript.streaming} /> : null}
         </div>
       </div>
+
+      {onPrompt ? (
+        <Composer
+          actions={composerActions(transcript.run === "running")}
+          streaming={transcript.run === "running"}
+          queue={transcript.queue}
+          disabled={instance.state !== "live"}
+          {...(composerNotice ? { notice: composerNotice } : {})}
+          onSend={onPrompt}
+          onAbort={onAbort ?? (() => {})}
+        />
+      ) : null}
     </section>
   )
 }

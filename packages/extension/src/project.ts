@@ -1,4 +1,4 @@
-import { capText, type RecordBlock, type TranscriptRecord } from "@piswitch/protocol"
+import { capText, type RecordBlock, type RecordOrigin, type TranscriptRecord } from "@piswitch/protocol"
 
 /**
  * The projection from pi's own events to the one renderable record shape. Pure
@@ -105,6 +105,8 @@ export interface QueueProjection {
 export interface ProjectMessageOptions {
   /** Known synchronously for entries pi writes itself; see #16 for the live deferral. */
   entryId?: string
+  /** Which window asked for the message; absent leaves the marker for #16 to read. */
+  origin?: RecordOrigin
 }
 
 /** A streamed delta becomes one frame; everything else in the stream is silent. */
@@ -208,7 +210,13 @@ export function projectMessage(
   if (message.role === "user") {
     const blocks = textBlocks(message.content)
     if (blocks.length === 0) return undefined
-    return { ...base, kind: "message", role: "user", blocks: namedImages(blocks, options.entryId) }
+    return {
+      ...base,
+      kind: "message",
+      role: "user",
+      ...(options.origin ? { origin: options.origin } : {}),
+      blocks: namedImages(blocks, options.entryId),
+    }
   }
 
   if (message.role === "assistant") {

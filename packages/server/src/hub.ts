@@ -1,4 +1,5 @@
 import type {
+  CommandFrame,
   Cwd,
   InstanceJoined,
   InstanceLeft,
@@ -6,6 +7,7 @@ import type {
   InstanceUpdated,
   InstanceView,
   Machine,
+  ResponseFrame,
   ServerFrame,
   SessionEvent,
   SessionFrame,
@@ -15,7 +17,7 @@ import type {
 } from "@piswitch/protocol"
 
 export interface HubClient {
-  send(frame: ServerFrame): void
+  send(frame: ServerFrame | CommandFrame): void
 }
 
 export interface InstanceRegistration {
@@ -54,6 +56,14 @@ export interface Hub {
    * the next seq. False when the instance is no longer known.
    */
   publish(instanceId: string, event: SessionEvent): boolean
+  /**
+   * Relay a command to one instance's extension socket, remembering the web
+   * client that asked so the response finds it again. False when the instance
+   * is no longer known.
+   */
+  command(instanceId: string, frame: CommandFrame, reply: HubClient): boolean
+  /** Deliver one extension response to the web client that made the request. */
+  respond(frame: ResponseFrame): boolean
   instanceCount(): number
   dispose(): void
 }
@@ -79,6 +89,8 @@ export function createHub(options: HubOptions = {}): Hub {
 
   const instances = new Map<string, LiveInstance>()
   const subscribers = new Set<HubClient>()
+  /** One in-flight command per request id, so a response is not broadcast. */
+  const pending = new Map<string, { instanceId: string; reply: HubClient }>()
   let sequence = 0
 
   const nextSeq = () => {
@@ -146,6 +158,9 @@ export function createHub(options: HubOptions = {}): Hub {
 
     clearTimers(instance)
     instances.delete(instanceId)
+    for (const [requestId, request] of pending) {
+      if (request.instanceId === instanceId) pending.delete(requestId)
+    }
 
     const frame: InstanceLeft = {
       v: 1,
@@ -252,6 +267,33 @@ export function createHub(options: HubOptions = {}): Hub {
     return true
   }
 
+  function command(instanceId: string, frame: CommandFrame, reply: HubClient) {
+    const instance = instances.get(instanceId)
+    if (!instance) return false
+
+    pending.set(frame.requestId, { instanceId, reply })
+    try {
+      instance.client.send(frame)
+    } catch {
+      pending.delete(frame.requestId)
+      return false
+    }
+    return true
+  }
+
+  function respond(frame: ResponseFrame) {
+    const request = pending.get(frame.requestId)
+    if (!request) return false
+
+    pending.delete(frame.requestId)
+    try {
+      request.reply.send(frame)
+    } catch {
+      return false
+    }
+    return true
+  }
+
   function list(): TreeSnapshot {
     const machines = new Map<
       string,
@@ -312,6 +354,7 @@ export function createHub(options: HubOptions = {}): Hub {
     for (const instance of instances.values()) clearTimers(instance)
     instances.clear()
     subscribers.clear()
+    pending.clear()
   }
 
   return {
@@ -323,6 +366,8 @@ export function createHub(options: HubOptions = {}): Hub {
     subscribe,
     broadcast,
     publish,
+    command,
+    respond,
     instanceCount: () => instances.size,
     dispose,
   }

@@ -1,12 +1,12 @@
 import { connect } from "node:net"
-import type { ClientFrame, Envelope } from "@piswitch/protocol"
+import type { Envelope, ExtensionFrame } from "@piswitch/protocol"
 
 export interface Peer {
   readonly socket: WebSocket
   readonly messages: Envelope[]
   waitFor<T extends Envelope = Envelope>(type: string, timeoutMs?: number): Promise<T>
   readonly closed: Promise<{ code: number; reason: string }>
-  send(frame: ClientFrame): void
+  send(frame: ExtensionFrame): void
   close(): void
 }
 
@@ -63,7 +63,7 @@ export function openPeer(url: string, headers: Record<string, string>): Promise<
           waiters.push({ type, resolve: done as (frame: Envelope) => void, reject: fail, timer })
         })
       },
-      send(frame: ClientFrame) {
+      send(frame: ExtensionFrame) {
         socket.send(JSON.stringify(frame))
       },
       close() {
