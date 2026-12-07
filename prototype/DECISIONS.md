@@ -34,3 +34,14 @@ PiSwitch's web client is a dense, keyboard-first developer workbench embedded in
   5. Review step (tabbed multi-question summary naming unanswered questions before submit)
 - [x] **Destructive Confirm Sheet:** Native modal `<dialog>` for `/quit` (with `autofocus` on Cancel and clear warning that the terminal `pi` process will exit)
 - [x] **Responsive & Themes:** Interactive **Desktop** and **375 px Mobile** views + **All Screens Gallery**, in both **Light** and **Dark** modes
+
+## 4. Layout constraints discovered by rendering the prototype
+
+Rendering it in a real browser surfaced two rules that are not visible in static markup, and that [#13](https://github.com/2017fighting/pi-switch/issues/13) onward must keep:
+
+- **A tall interaction card must never squeeze the transcript.** The transcript keeps a floor height and fades its bottom edge, while the card is capped and scrolls **inside its own box** — so the conversation being asked about stays readable.
+- **The card's action bar stays pinned.** Because the card is the scrollport, its footer can be `position: sticky`; a plain `overflow: hidden` on the card (the natural first choice for rounded corners) silently defeats that and pushes Submit/Decline off-screen on a phone.
+
+Both were verified at desktop and at 375 px after the fix; the gallery view is unaffected.
+
+**One caveat for the real build:** the prototype's height caps use container query units against the app frame, which works because the frame has a definite height. The real client should decide the same thing with its own layout primitives rather than copying the prototype's numbers.
