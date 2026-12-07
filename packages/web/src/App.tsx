@@ -311,22 +311,19 @@ export function App() {
       if (read === null || !read.ok) return
       const frame = read.frame
 
-      if (frame.type === "plugin.interaction.request") {
-        const request = frame.payload as InteractionRequestRecord
-        updateInteractions(String(frame.instanceId), (state) => applyRequest(state, request))
-        return
-      }
-
-      if (frame.type === "plugin.interaction.result") {
-        const result = frame.payload as InteractionResultRecord
-        if (typeof result.requestId === "string") answerAttempts.current.delete(result.requestId)
-        updateInteractions(String(frame.instanceId), (state) => applyResult(state, result))
-        return
-      }
-
-      if (frame.type === "plugin.interaction.closed") {
-        const closed = frame.payload as InteractionClosedRecord
-        updateInteractions(String(frame.instanceId), (state) => applyClosed(state, closed))
+      // A plugin frame the server fanned out is stamped with its instance.
+      if (frame.type.startsWith("plugin.interaction.") && typeof frame.instanceId === "string") {
+        if (frame.type === "plugin.interaction.request") {
+          const request = frame.payload as InteractionRequestRecord
+          updateInteractions(frame.instanceId, (state) => applyRequest(state, request))
+        } else if (frame.type === "plugin.interaction.result") {
+          const result = frame.payload as InteractionResultRecord
+          if (typeof result.requestId === "string") answerAttempts.current.delete(result.requestId)
+          updateInteractions(frame.instanceId, (state) => applyResult(state, result))
+        } else if (frame.type === "plugin.interaction.closed") {
+          const closed = frame.payload as InteractionClosedRecord
+          updateInteractions(frame.instanceId, (state) => applyClosed(state, closed))
+        }
         return
       }
 
