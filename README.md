@@ -93,3 +93,18 @@ The suite runs against real sockets where the subject is the wire. Three seams,
 outermost first: the wire (server and protocol, driven by scripted extension and
 browser peers), the bus (the SDK over pi's event bus with a fake extension API),
 and the fork's own answer gate.
+
+**The real-pi smoke test is gated.** It starts an actual `pi` with the extension
+attached and spends a model round-trip, so a plain `bun test` skips it:
+
+```sh
+PISWITCH_SMOKE=1 bun test packages/server/test/smoke.test.ts
+```
+
+Run it when you change the extension's wiring or the projection of a pi event —
+it is the only test that proves real pi loads the extension and that a browser
+prompt comes back as mirrored transcript. It needs a `pi` on `PATH`; everything
+else is local. The pi it starts is isolated (`PI_CODING_AGENT_DIR` and
+`--session-dir` in a fresh temp directory, never your own config) and points at
+a stub model endpoint in the test process, so no credential and no network are
+involved. It finishes in about a second.
