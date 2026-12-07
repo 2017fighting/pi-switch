@@ -5,6 +5,44 @@
     "": {
       "name": "pi-switch",
     },
+    "packages/ask-user-question": {
+      "name": "@piswitch/ask-user-question",
+      "version": "3.0.0",
+      "dependencies": {
+        "@juicesharp/rpiv-config": "^2.16.0",
+        "@piswitch/sdk": "workspace:*",
+      },
+      "devDependencies": {
+        "@piswitch/extension": "workspace:*",
+        "@piswitch/protocol": "workspace:*",
+        "@piswitch/server": "workspace:*",
+      },
+      "peerDependencies": {
+        "@earendil-works/pi-coding-agent": "*",
+        "@earendil-works/pi-tui": "*",
+        "@juicesharp/rpiv-i18n": "*",
+        "typebox": "*",
+      },
+      "optionalPeers": [
+        "@juicesharp/rpiv-i18n",
+      ],
+    },
+    "packages/ask-user-question-renderer": {
+      "name": "@piswitch/ask-user-question-renderer",
+      "version": "0.0.0",
+      "dependencies": {
+        "@piswitch/ask-user-question": "workspace:*",
+        "@piswitch/protocol": "workspace:*",
+        "@piswitch/web": "workspace:*",
+      },
+      "devDependencies": {
+        "@piswitch/protocol": "workspace:*",
+        "react-dom": "^19.0.0",
+      },
+      "peerDependencies": {
+        "react": "^19.0.0",
+      },
+    },
     "packages/extension": {
       "name": "@piswitch/extension",
       "version": "0.0.0",
@@ -51,6 +89,7 @@
       "name": "@piswitch/web",
       "version": "0.0.0",
       "dependencies": {
+        "@piswitch/ask-user-question-renderer": "workspace:*",
         "@piswitch/protocol": "workspace:*",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
@@ -223,6 +262,12 @@
     "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.6.0", "", {}, "sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw=="],
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
+
+    "@juicesharp/rpiv-config": ["@juicesharp/rpiv-config@2.16.0", "", { "peerDependencies": { "typebox": "*" } }, "sha512-T4nN/hlBYhPABUZubxDUj6nW0i+aRBjagHy3GmqJcEzHVpnLMR32V7EDDAwV7d98nmOkcuSdQi7RZPtMwt6VpA=="],
+
+    "@piswitch/ask-user-question": ["@piswitch/ask-user-question@workspace:packages/ask-user-question"],
+
+    "@piswitch/ask-user-question-renderer": ["@piswitch/ask-user-question-renderer@workspace:packages/ask-user-question-renderer"],
 
     "@piswitch/extension": ["@piswitch/extension@workspace:packages/extension"],
 

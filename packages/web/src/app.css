@@ -1189,3 +1189,45 @@ html {
   cursor: progress;
   opacity: 0.65;
 }
+
+/* The questionnaire card (#22): one question, single-select options, a
+   free-text answer. Full parity — tabs, multi-select, previews, notes and the
+   review step — is #23, so this block stays deliberately small. */
+.questionnaire-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.questionnaire-option label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.questionnaire-option label:hover {
+  border-color: var(--border-strong);
+}
+
+.questionnaire-option input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.questionnaire-label {
+  font-weight: 600;
+}
+
+.questionnaire-description {
+  grid-column: 2;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}

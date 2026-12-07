@@ -1,0 +1,21 @@
+{
+  "name": "@piswitch/ask-user-question-renderer",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.tsx"
+  },
+  "dependencies": {
+    "@piswitch/ask-user-question": "workspace:*",
+    "@piswitch/protocol": "workspace:*",
+    "@piswitch/web": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@piswitch/protocol": "workspace:*",
+    "react-dom": "^19.0.0"
+  }
+}
