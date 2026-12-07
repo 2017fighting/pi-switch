@@ -240,6 +240,202 @@ export const resErrorSchema = Type.Object(
 )
 
 /**
+ * The session lifecycle a browser may drive on a running pi: `/new`, `/resume`,
+ * `/tree`, `/fork`, `/clone`, `/reload` and `/quit`. Each is a structured
+ * command — never text — because pi's built-in commands do not execute when
+ * sent as a prompt.
+ */
+export const sessionActionSchema = Type.Union([
+  Type.Literal("new"),
+  Type.Literal("resume"),
+  Type.Literal("tree"),
+  Type.Literal("fork"),
+  Type.Literal("clone"),
+  Type.Literal("reload"),
+  Type.Literal("quit"),
+])
+
+/** The field a lifecycle action must name to have anything to act on. */
+export type SessionTargetField = "sessionPath" | "entryId"
+
+/**
+ * Which target an action names, or undefined when it needs none. `/resume`
+ * switches to a session file; `/tree`, `/fork` and `/clone` move to an entry.
+ */
+export function sessionTargetField(action: SessionAction): SessionTargetField | undefined {
+  if (action === "resume") return "sessionPath"
+  if (action === "tree" || action === "fork" || action === "clone") return "entryId"
+  return undefined
+}
+
+/** True when the action needs a target the command does not carry. */
+export function sessionTargetMissing(command: {
+  action: SessionAction
+  sessionPath?: string
+  entryId?: string
+}): boolean {
+  const field = sessionTargetField(command.action)
+  if (!field) return false
+  return !command[field]
+}
+
+const lifecycleFields: SessionPayload = {
+  requestId: Type.String(),
+  action: sessionActionSchema,
+  /** The session file `/resume` switches to. */
+  sessionPath: Type.Optional(Type.String()),
+  /** The entry `/tree` moves to and `/fork` or `/clone` branch from. */
+  entryId: Type.Optional(Type.String()),
+}
+
+/** A lifecycle command from the browser hop: it names the instance it acts on. */
+export const cmdSessionRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("cmd.session"),
+    instanceId: Type.String(),
+    ...lifecycleFields,
+  },
+  { additionalProperties: false },
+)
+
+/** The same command on the extension hop: the socket is the instance. */
+export const cmdSessionSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("cmd.session"), ...lifecycleFields },
+  { additionalProperties: false },
+)
+
+const lifecycleOutcomeFields: SessionPayload = {
+  requestId: Type.String(),
+  ok: Type.Literal(true),
+  action: sessionActionSchema,
+  /** pi refused the replacement (an extension or hook cancelled it); nothing moved. */
+  cancelled: Type.Boolean(),
+}
+
+/** What the extension reports about a lifecycle action, before the server stamps it. */
+export const resSessionEventSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("res.session"), ...lifecycleOutcomeFields },
+  { additionalProperties: false },
+)
+
+export const resSessionSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("res.session"),
+    instanceId: Type.String(),
+    ...lifecycleOutcomeFields,
+  },
+  { additionalProperties: false },
+)
+
+/**
+ * One session a `/resume` picker can switch to. `name` is pi's own session
+ * name; an unnamed session is null and the picker shows `firstMessage` instead.
+ */
+export const sessionSummarySchema = Type.Object(
+  {
+    path: Type.String(),
+    name: Type.Union([Type.String(), Type.Null()]),
+    firstMessage: Type.String(),
+    modifiedAt: Type.Integer(),
+    messageCount: Type.Integer(),
+  },
+  { additionalProperties: false },
+)
+
+const sessionListFields: SessionPayload = {
+  requestId: Type.String(),
+  sessions: Type.Array(sessionSummarySchema),
+}
+
+/** A browser asks for the sessions `/resume` can switch to on this machine. */
+export const cmdSessionListRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("cmd.session_list"),
+    instanceId: Type.String(),
+    requestId: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
+export const cmdSessionListSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("cmd.session_list"), requestId: Type.String() },
+  { additionalProperties: false },
+)
+
+export const resSessionListEventSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("res.session_list"), ...sessionListFields },
+  { additionalProperties: false },
+)
+
+export const resSessionListSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("res.session_list"),
+    instanceId: Type.String(),
+    ...sessionListFields,
+  },
+  { additionalProperties: false },
+)
+
+/**
+ * One entry of the session tree a `/tree` picker moves around in. `depth` is how
+ * deep the entry sits in pi's tree, so a picker can indent a branch; `preview`
+ * is the text a person recognises the entry by, capped by the extension.
+ */
+export const sessionTreeEntrySchema = Type.Object(
+  {
+    entryId: Type.String(),
+    parentId: Type.Union([Type.String(), Type.Null()]),
+    kind: Type.String(),
+    role: Type.Union([Type.String(), Type.Null()]),
+    depth: Type.Integer({ minimum: 0 }),
+    preview: Type.String(),
+    at: Type.Integer(),
+  },
+  { additionalProperties: false },
+)
+
+const sessionTreeFields: SessionPayload = {
+  requestId: Type.String(),
+  leafId: Type.Union([Type.String(), Type.Null()]),
+  entries: Type.Array(sessionTreeEntrySchema),
+}
+
+/** A browser asks for the session tree `/tree`, `/fork` and `/clone` pick from. */
+export const cmdSessionTreeRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("cmd.session_tree"),
+    instanceId: Type.String(),
+    requestId: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
+export const cmdSessionTreeSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("cmd.session_tree"), requestId: Type.String() },
+  { additionalProperties: false },
+)
+
+export const resSessionTreeEventSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("res.session_tree"), ...sessionTreeFields },
+  { additionalProperties: false },
+)
+
+export const resSessionTreeSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("res.session_tree"),
+    instanceId: Type.String(),
+    ...sessionTreeFields,
+  },
+  { additionalProperties: false },
+)
+
+/**
  * The `piswitch:origin` marker persists which window sent one user message.
  * It is metadata in the session file: written after the user entry exists and
  * naming that entry, and never projected as a transcript record (#16 reads it).
@@ -950,6 +1146,22 @@ export type HistoryReply =
   | HistoryBlobReply
   | HistoryBlobErrorReply
 
+export type SessionAction = Static<typeof sessionActionSchema>
+export type SessionSummary = Static<typeof sessionSummarySchema>
+export type SessionTreeEntry = Static<typeof sessionTreeEntrySchema>
+export type CmdSessionRequest = Static<typeof cmdSessionRequestSchema>
+export type CmdSession = Static<typeof cmdSessionSchema>
+export type ResSessionEvent = Static<typeof resSessionEventSchema>
+export type ResSession = Static<typeof resSessionSchema>
+export type CmdSessionListRequest = Static<typeof cmdSessionListRequestSchema>
+export type CmdSessionList = Static<typeof cmdSessionListSchema>
+export type ResSessionListEvent = Static<typeof resSessionListEventSchema>
+export type ResSessionList = Static<typeof resSessionListSchema>
+export type CmdSessionTreeRequest = Static<typeof cmdSessionTreeRequestSchema>
+export type CmdSessionTree = Static<typeof cmdSessionTreeSchema>
+export type ResSessionTreeEvent = Static<typeof resSessionTreeEventSchema>
+export type ResSessionTree = Static<typeof resSessionTreeSchema>
+
 export type CompletionCommandKind = Static<typeof completionCommandKindSchema>
 export type CompletionCommand = Static<typeof completionCommandSchema>
 export type CompletionModel = Static<typeof completionModelSchema>
@@ -985,10 +1197,13 @@ export type ResError = Static<typeof resErrorSchema>
 export type OriginMarker = Static<typeof originMarkerSchema>
 
 /** A command relayed from the browser hop to an extension socket. */
-export type CommandFrame = CmdPrompt | CmdAbort
+export type CommandFrame = CmdPrompt | CmdAbort | CmdSession | CmdSessionList | CmdSessionTree
 
 /** A response relayed from an extension socket back to the browser that asked. */
-export type ResponseFrame = ResPrompt | ResAbort | ResError
+export type ResponseFrame = ResPrompt | ResAbort | ResError | ResSession | ResSessionList | ResSessionTree
+
+/** A command a browser writes and the server relays: the browser hop carries the instance. */
+export type CommandRequest = CmdPromptRequest | CmdAbortRequest | CmdSessionRequest | CmdSessionListRequest | CmdSessionTreeRequest
 
 /** Every projected session frame, as the server fans it out to web clients. */
 export type SessionFrame =
@@ -1027,8 +1242,7 @@ export type ClientFrame =
   | HelloExtension
   | Heartbeat
   | InstanceUpdateRequest
-  | CmdPromptRequest
-  | CmdAbortRequest
+  | CommandRequest
   | HistorySubscribe
   | HistoryPageRequest
   | HistoryBlobRequest
@@ -1046,6 +1260,9 @@ export type ExtensionFrame =
   | ResPromptEvent
   | ResAbortEvent
   | ResErrorEvent
+  | ResSessionEvent
+  | ResSessionListEvent
+  | ResSessionTreeEvent
   | CompletionListEvent
   | CompletionResultsEvent
 

@@ -10,7 +10,7 @@
     "build:protocol": "bun build packages/protocol/src/index.ts --target=bun --outdir=packages/protocol/dist",
     "build:web": "bun run --cwd packages/web build",
     "build:server": "bun build packages/server/src/index.ts --target=bun --outdir=packages/server/dist",
-    "build:extension": "bun build packages/extension/src/index.ts --target=bun --outdir=packages/extension/dist",
+    "build:extension": "bun build packages/extension/src/index.ts --target=bun --external @earendil-works/pi-coding-agent --outdir=packages/extension/dist",
     "test": "bun test",
     "start": "bun run packages/server/src/index.ts"
   }

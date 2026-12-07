@@ -1,8 +1,10 @@
 import type { HistoryBlobPart, InstanceView, RecordBlock, TranscriptRecord } from "@piswitch/protocol"
 import { useLayoutEffect, useRef } from "react"
 import { Composer, type ComposerNotice } from "./ComposerView"
+import { LifecycleCommands } from "./LifecycleView"
 import { composerActions, type ComposerAction } from "./composer"
 import type { FileCompletion, InstanceCompletion } from "./completion"
+import type { LifecycleAction } from "./lifecycle"
 import {
   bodyKey,
   toolSummary,
@@ -348,6 +350,8 @@ export interface TranscriptPaneProps {
   onLoadOlder?(): void
   /** Fetch a capped body by entry id. */
   onFetchBody?(entryId: string, part: HistoryBlobPart): void
+  /** Run one of the seven lifecycle commands against this instance. */
+  onCommand?(action: LifecycleAction): void
 }
 
 /** The transcript is a bounded scrollport with a floor: #12's layout rules. */
@@ -363,6 +367,7 @@ export function TranscriptPane({
   onQueryFiles,
   onLoadOlder,
   onFetchBody,
+  onCommand,
 }: TranscriptPaneProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickToBottom = useRef(true)
@@ -422,6 +427,7 @@ export function TranscriptPane({
             {transcript.run === "running" ? <span className="run-badge">Running</span> : null}
           </p>
         </div>
+        {onCommand ? <LifecycleCommands onCommand={onCommand} /> : null}
       </header>
 
       <div className="transcript" ref={scrollRef} onScroll={onScroll}>
