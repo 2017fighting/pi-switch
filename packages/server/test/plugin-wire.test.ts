@@ -239,6 +239,37 @@ describe("server wire: the open set survives a reconnect", () => {
     expect(typeof corrected.seq).toBe("number")
   })
 
+  withServer("a question asked while the socket was down is answerable after reconnecting", async (ctx) => {
+    const browser = await ctx.browser()
+    const extension = await ctx.extension()
+    await browser.waitFor("instance.joined")
+
+    extension.drop()
+    const returning = await ctx.extension()
+    const ask = await returning.waitFor("plugin.listPending")
+    returning.send({
+      v: 1,
+      type: "plugin.listPending",
+      requestId: String(ask.requestId),
+      ok: true,
+      requests: [askedWhileAway],
+    })
+    await browser.waitFor("plugin.interaction.pending")
+
+    // The card the browser was just handed answers on the machine's new socket.
+    const answer = {
+      interactionId: askedWhileAway.interactionId,
+      requestId: "attempt-1",
+      answer: "yes",
+    }
+    browser.send({ v: 1, type: "plugin.interaction.answer", instanceId: "instance-1", payload: answer })
+    expect(await returning.waitFor("plugin.interaction.answer")).toEqual({
+      v: 1,
+      type: "plugin.interaction.answer",
+      payload: answer,
+    })
+  })
+
   withServer("a question answered elsewhere during the gap is dropped from the browser's cards", async (ctx) => {
     const browser = await ctx.browser()
     const extension = await ctx.extension()
