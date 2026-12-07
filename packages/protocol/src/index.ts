@@ -833,6 +833,269 @@ export type CommandFrame = CmdPrompt | CmdAbort
 /** A response relayed from an extension socket back to the browser that asked. */
 export type ResponseFrame = ResPrompt | ResAbort | ResError
 
+/**
+ * The plugin family: `<capability>.<phase>` frames the server relays without
+ * inspecting. A plugin's records live in `payload`, which this package carries
+ * as opaque JSON; only the capability that owns them reads it.
+ */
+export const PLUGIN_FAMILY_PREFIX = "plugin."
+
+/** Every plugin frame type, whatever its capability. */
+export function isPluginFrame(type: string): boolean {
+  return type.startsWith(PLUGIN_FAMILY_PREFIX)
+}
+
+/**
+ * The interaction envelope: the one capability v1 ships. The plugin names what
+ * it is asking (`kind` + `version`), owns the payload and the first-answer-wins
+ * gate; the extension, the server and the web only carry these records.
+ *
+ * `kind` is `"<plugin-package>:<interaction-name>"` and `version` names the
+ * payload shape; the web matches a renderer on the exact pair.
+ */
+export const interactionRequestRecordSchema = Type.Object(
+  {
+    interactionId: Type.String(),
+    kind: Type.String(),
+    version: Type.Integer({ minimum: 1 }),
+    payload: Type.Unknown(),
+  },
+  { additionalProperties: false },
+)
+
+/** One browser attempt: the answer the renderer produced, relayed untouched. */
+export const interactionAnswerRecordSchema = Type.Object(
+  {
+    interactionId: Type.String(),
+    requestId: Type.String(),
+    answer: Type.Unknown(),
+  },
+  { additionalProperties: false },
+)
+
+/**
+ * The plugin's verdict on one attempt. `ok: false` keeps the card open with the
+ * reason shown and settles nothing; `requestId` names the attempt it answers.
+ */
+export const interactionResultRecordSchema = Type.Object(
+  {
+    interactionId: Type.String(),
+    requestId: Type.Optional(Type.String()),
+    ok: Type.Boolean(),
+    code: Type.Optional(Type.String()),
+    reason: Type.Optional(Type.String()),
+  },
+  { additionalProperties: false },
+)
+
+/** Why an interaction ended. `timeout` is the plugin's own deadline, never the SDK's. */
+export const interactionResolutionSchema = Type.Union([
+  Type.Literal("answered"),
+  Type.Literal("canceled"),
+  Type.Literal("timeout"),
+  Type.Literal("aborted"),
+])
+
+/** Which window settled it: the terminal (`local`) or the web (`remote`). */
+export const interactionSourceSchema = Type.Union([Type.Literal("local"), Type.Literal("remote")])
+
+/** The authoritative close: exactly one per interaction, and the only one the web obeys. */
+export const interactionClosedRecordSchema = Type.Object(
+  {
+    interactionId: Type.String(),
+    resolution: interactionResolutionSchema,
+    source: Type.Optional(interactionSourceSchema),
+  },
+  { additionalProperties: false },
+)
+
+const interactionRequestPayload = interactionRequestRecordSchema
+const interactionAnswerPayload = interactionAnswerRecordSchema
+const interactionResultPayload = interactionResultRecordSchema
+const interactionClosedPayload = interactionClosedRecordSchema
+
+/** An extension-written plugin frame: the socket is the instance, so no ids. */
+function pluginEventSchema<const T extends string>(type: T, payload: TSchema) {
+  return Type.Object(
+    { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal(type), payload },
+    { additionalProperties: false },
+  )
+}
+
+/** The same frame as the server fans it out, stamped with the instance and a seq. */
+function pluginFrameSchema<const T extends string>(type: T, payload: TSchema) {
+  return Type.Object(
+    {
+      v: Type.Literal(PROTOCOL_VERSION),
+      type: Type.Literal(type),
+      seq: Type.Integer(),
+      instanceId: Type.String(),
+      payload,
+    },
+    { additionalProperties: false },
+  )
+}
+
+export const pluginInteractionRequestEventSchema = pluginEventSchema(
+  "plugin.interaction.request",
+  interactionRequestPayload,
+)
+export const pluginInteractionResultEventSchema = pluginEventSchema(
+  "plugin.interaction.result",
+  interactionResultPayload,
+)
+export const pluginInteractionClosedEventSchema = pluginEventSchema(
+  "plugin.interaction.closed",
+  interactionClosedPayload,
+)
+
+export const pluginInteractionRequestFrameSchema = pluginFrameSchema(
+  "plugin.interaction.request",
+  interactionRequestPayload,
+)
+export const pluginInteractionResultFrameSchema = pluginFrameSchema(
+  "plugin.interaction.result",
+  interactionResultPayload,
+)
+export const pluginInteractionClosedFrameSchema = pluginFrameSchema(
+  "plugin.interaction.closed",
+  interactionClosedPayload,
+)
+
+/** A browser's answer: the web hop names the instance, the extension hop does not. */
+export const pluginInteractionAnswerRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("plugin.interaction.answer"),
+    instanceId: Type.String(),
+    payload: interactionAnswerPayload,
+  },
+  { additionalProperties: false },
+)
+
+export const pluginInteractionAnswerSchema = pluginEventSchema(
+  "plugin.interaction.answer",
+  interactionAnswerPayload,
+)
+
+/** Every plugin event an extension may write, keyed by wire type. */
+export const pluginEventSchemas: Record<string, TSchema> = {
+  "plugin.interaction.request": pluginInteractionRequestEventSchema,
+  "plugin.interaction.result": pluginInteractionResultEventSchema,
+  "plugin.interaction.closed": pluginInteractionClosedEventSchema,
+}
+
+/**
+ * The schema for an extension-written plugin event, or undefined for anything
+ * else. The server deliberately does not use this: it relays plugin frames
+ * without inspecting them, so a new capability needs no server code.
+ */
+export function pluginEventSchemaFor(type: string): TSchema | undefined {
+  return Object.hasOwn(pluginEventSchemas, type) ? pluginEventSchemas[type] : undefined
+}
+
+/**
+ * The open-request query: a browser (or the server after a reattach) asks the
+ * extension for the interactions it still holds, and the extension answers from
+ * the cache it keeps of requests it has seen.
+ */
+export const PLUGIN_LIST_PENDING_TYPE = "plugin.listPending"
+
+export const pluginListPendingRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal(PLUGIN_LIST_PENDING_TYPE),
+    instanceId: Type.String(),
+    requestId: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
+const listPendingReplyFields: SessionPayload = { requestId: Type.String() }
+
+/** A reply as the extension writes it: the socket is the instance, so no id. */
+export const pluginListPendingReplySchema = Type.Union([
+  Type.Object(
+    {
+      v: Type.Literal(PROTOCOL_VERSION),
+      type: Type.Literal(PLUGIN_LIST_PENDING_TYPE),
+      ...listPendingReplyFields,
+      ok: Type.Literal(true),
+      requests: Type.Array(interactionRequestPayload),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      v: Type.Literal(PROTOCOL_VERSION),
+      type: Type.Literal(PLUGIN_LIST_PENDING_TYPE),
+      ...listPendingReplyFields,
+      ok: Type.Literal(false),
+      code: Type.String(),
+    },
+    { additionalProperties: false },
+  ),
+])
+
+/** The same reply on its way to the browser that asked. */
+export const pluginListPendingFrameSchema = Type.Union([
+  Type.Object(
+    {
+      v: Type.Literal(PROTOCOL_VERSION),
+      type: Type.Literal(PLUGIN_LIST_PENDING_TYPE),
+      instanceId: Type.String(),
+      ...listPendingReplyFields,
+      ok: Type.Literal(true),
+      requests: Type.Array(interactionRequestPayload),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      v: Type.Literal(PROTOCOL_VERSION),
+      type: Type.Literal(PLUGIN_LIST_PENDING_TYPE),
+      instanceId: Type.String(),
+      ...listPendingReplyFields,
+      ok: Type.Literal(false),
+      code: Type.String(),
+    },
+    { additionalProperties: false },
+  ),
+])
+
+export type InteractionRequestRecord = Static<typeof interactionRequestRecordSchema>
+export type InteractionAnswerRecord = Static<typeof interactionAnswerRecordSchema>
+export type InteractionResultRecord = Static<typeof interactionResultRecordSchema>
+export type InteractionClosedRecord = Static<typeof interactionClosedRecordSchema>
+export type InteractionResolution = Static<typeof interactionResolutionSchema>
+export type InteractionSource = Static<typeof interactionSourceSchema>
+
+export type PluginInteractionRequestFrame = Static<typeof pluginInteractionRequestFrameSchema>
+export type PluginInteractionResultFrame = Static<typeof pluginInteractionResultFrameSchema>
+export type PluginInteractionClosedFrame = Static<typeof pluginInteractionClosedFrameSchema>
+
+export type PluginInteractionRequestEvent = Static<typeof pluginInteractionRequestEventSchema>
+export type PluginInteractionResultEvent = Static<typeof pluginInteractionResultEventSchema>
+export type PluginInteractionClosedEvent = Static<typeof pluginInteractionClosedEventSchema>
+export type PluginInteractionAnswerEvent = Static<typeof pluginInteractionAnswerSchema>
+export type PluginInteractionAnswerRequest = Static<typeof pluginInteractionAnswerRequestSchema>
+export type PluginListPendingRequest = Static<typeof pluginListPendingRequestSchema>
+export type PluginListPendingReply = Static<typeof pluginListPendingReplySchema>
+export type PluginListPendingFrame = Static<typeof pluginListPendingFrameSchema>
+
+/** Any plugin frame an extension writes: a capability's phase, with its payload. */
+export interface PluginEvent {
+  v: typeof PROTOCOL_VERSION
+  type: string
+  payload: unknown
+}
+
+/** The same frame as the server fans it out. */
+export interface PluginFrame extends PluginEvent {
+  seq: number
+  instanceId: string
+}
+
 /** Every projected session frame, as the server fans it out to web clients. */
 export type SessionFrame =
   | SessionHead
@@ -862,6 +1125,25 @@ export type ServerFrame =
   | HistoryPageErrorFrame
   | HistoryBlobFrame
   | HistoryBlobErrorFrame
+  | PluginFrameUnion
+  | PluginListPendingFrame
+
+/** Every plugin event a browser may write. */
+export type PluginClientFrame = PluginInteractionAnswerRequest | PluginListPendingRequest
+
+/** Every plugin event an extension may write. */
+export type PluginExtensionFrame =
+  | PluginInteractionRequestEvent
+  | PluginInteractionResultEvent
+  | PluginInteractionClosedEvent
+  | PluginInteractionAnswerEvent
+  | PluginListPendingReply
+
+/** The same frames as the server fans them out to browsers. */
+export type PluginFrameUnion =
+  | PluginInteractionRequestFrame
+  | PluginInteractionResultFrame
+  | PluginInteractionClosedFrame
 
 export type ClientFrame =
   | HelloWeb
@@ -873,12 +1155,20 @@ export type ClientFrame =
   | HistorySubscribe
   | HistoryPageRequest
   | HistoryBlobRequest
+  | PluginClientFrame
 
 /**
- * Every frame an extension may write. Session events only; command responses
- * and history replies are relayed rather than projected.
+ * Every frame an extension may write. Session events and plugin events only;
+ * command responses, history replies and listPending replies are relayed.
  */
-export type ExtensionFrame = ClientFrame | SessionEvent | HistoryReply | ResPromptEvent | ResAbortEvent | ResErrorEvent
+export type ExtensionFrame =
+  | ClientFrame
+  | SessionEvent
+  | HistoryReply
+  | ResPromptEvent
+  | ResAbortEvent
+  | ResErrorEvent
+  | PluginExtensionFrame
 
 /** The fields every wire frame shares. Unknown fields are allowed when reading. */
 export interface Envelope {
