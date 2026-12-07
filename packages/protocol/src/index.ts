@@ -505,6 +505,27 @@ const queueFields: SessionPayload = {
 
 const thinkingLevelFields: SessionPayload = { level: Type.String() }
 
+/**
+ * Where the session stands: its identity, its current leaf and how many entries
+ * it holds. The extension sends it once its socket opens and again after every
+ * committed entry, so the server can serve `instance.snapshot` without a
+ * round-trip and the browser can tell a tail from the whole conversation.
+ */
+const headFields: SessionPayload = {
+  sessionId: Type.String(),
+  leafId: Type.Union([Type.String(), Type.Null()]),
+  entryCount: Type.Integer(),
+}
+
+/**
+ * The entry id of the record the extension just sent, attached by position. pi
+ * persists an entry after an extension's `message_end` handler returns, so the
+ * id is only observable one macrotask later (#4, measured).
+ */
+const entryIdFields: SessionPayload = { entryId: Type.String() }
+
+export const sessionHeadEventSchema = sessionEventSchema("session.head", headFields)
+export const sessionEntryIdEventSchema = sessionEventSchema("session.entry_id", entryIdFields)
 export const sessionMessageDeltaEventSchema = sessionEventSchema("session.message_delta", deltaFields)
 export const sessionMessageEventSchema = sessionEventSchema("session.message", messageFields)
 export const sessionToolEventSchema = sessionEventSchema("session.tool", toolFields)
@@ -513,6 +534,8 @@ export const sessionCompactionEventSchema = sessionEventSchema("session.compacti
 export const sessionQueueEventSchema = sessionEventSchema("session.queue", queueFields)
 export const sessionThinkingLevelEventSchema = sessionEventSchema("session.thinking_level", thinkingLevelFields)
 
+export const sessionHeadSchema = sessionFrameSchema("session.head", headFields)
+export const sessionEntryIdSchema = sessionFrameSchema("session.entry_id", entryIdFields)
 export const sessionMessageDeltaSchema = sessionFrameSchema("session.message_delta", deltaFields)
 export const sessionMessageSchema = sessionFrameSchema("session.message", messageFields)
 export const sessionToolSchema = sessionFrameSchema("session.tool", toolFields)
@@ -523,6 +546,8 @@ export const sessionThinkingLevelSchema = sessionFrameSchema("session.thinking_l
 
 /** Every projected session frame the extension may write, keyed by wire type. */
 export const sessionEventSchemas: Record<string, TSchema> = {
+  "session.head": sessionHeadEventSchema,
+  "session.entry_id": sessionEntryIdEventSchema,
   "session.message_delta": sessionMessageDeltaEventSchema,
   "session.message": sessionMessageEventSchema,
   "session.tool": sessionToolEventSchema,
@@ -536,6 +561,197 @@ export const sessionEventSchemas: Record<string, TSchema> = {
 export function sessionEventSchemaFor(type: string): TSchema | undefined {
   return Object.hasOwn(sessionEventSchemas, type) ? sessionEventSchemas[type] : undefined
 }
+
+/**
+ * History: what a browser paints before it has asked the machine anything, and
+ * what it asks for afterwards.
+ *
+ * The projection is the one `recordSchema` everywhere — the snapshot, a page and
+ * a live append — so the browser has one parser and the big bodies (full
+ * thinking, an oversized tool result, image bytes) travel only when a person
+ * opens them, through `history.blob.get`.
+ */
+
+/** The most records one page carries. */
+export const HISTORY_PAGE_LIMIT = 50
+
+/**
+ * The most bytes one page carries, unless a single record is larger. A page is
+ * bounded to fit one frame; chunking a frame that outgrows the transport is
+ * #18's, and it will need only the frames this budget already shapes.
+ */
+export const HISTORY_PAGE_MAX_BYTES = 262_144
+
+/** The most records an instance's server-side ring keeps for first paint. */
+export const HISTORY_RING_MAX_RECORDS = 50
+
+/** The most bytes an instance's server-side ring keeps for first paint. */
+export const HISTORY_RING_MAX_BYTES = 262_144
+
+/**
+ * The turn pi is streaming right now, as far as the browser can tell. The ring
+ * holds committed records only, so #16 never fills this in; the live stream
+ * that can is a later ticket.
+ */
+export const snapshotStreamingSchema = Type.Object(
+  {
+    text: Type.String(),
+    thinking: Type.String(),
+    runningTools: Type.Array(Type.String()),
+  },
+  { additionalProperties: false },
+)
+
+/**
+ * First paint for one instance, served from the server's ring: the session
+ * identity, the current leaf, how many entries the session holds, whether the
+ * ring reaches the beginning, and the tail of records. Never blocks on the
+ * machine.
+ */
+export const instanceSnapshotSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("instance.snapshot"),
+    seq: Type.Integer(),
+    instanceId: Type.String(),
+    sessionId: Type.Union([Type.String(), Type.Null()]),
+    leafId: Type.Union([Type.String(), Type.Null()]),
+    entryCount: Type.Integer(),
+    complete: Type.Boolean(),
+    oldestEntryId: Type.Optional(Type.String()),
+    records: Type.Array(recordSchema),
+    streaming: Type.Optional(snapshotStreamingSchema),
+  },
+  { additionalProperties: false },
+)
+
+/** A browser asks for one instance's snapshot; the reply is `instance.snapshot`. */
+export const historySubscribeSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("history.subscribe"),
+    instanceId: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
+/**
+ * One page of the active branch. At most one cursor is set: `beforeEntryId`
+ * pages backward (a person scrolling up), `afterEntryId` forward (a browser
+ * catching up), neither asks for the tail.
+ */
+export const historyPageRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("history.page"),
+    requestId: Type.String(),
+    instanceId: Type.String(),
+    beforeEntryId: Type.Optional(Type.String()),
+    afterEntryId: Type.Optional(Type.String()),
+    limit: Type.Integer({ minimum: 1 }),
+    maxBytes: Type.Integer({ minimum: 1 }),
+    branch: Type.Literal("active"),
+  },
+  { additionalProperties: false },
+)
+
+const pageReplyFields: SessionPayload = {
+  records: Type.Array(recordSchema),
+  leafId: Type.Union([Type.String(), Type.Null()]),
+  entryCount: Type.Integer(),
+  /** There is at least one more record older than the oldest one returned. */
+  hasOlder: Type.Boolean(),
+  /** The page stopped short of `limit` because the next record would pass `maxBytes`. */
+  truncatedByBytes: Type.Boolean(),
+}
+
+/** The uncapped body of one record block, fetched by entry id. */
+export const historyBlobPartSchema = Type.Union([
+  Type.Literal("thinking"),
+  Type.Literal("toolResult"),
+  Type.Literal("image"),
+])
+
+export const historyBlobRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("history.blob.get"),
+    requestId: Type.String(),
+    instanceId: Type.String(),
+    entryId: Type.String(),
+    part: historyBlobPartSchema,
+  },
+  { additionalProperties: false },
+)
+
+/** What went wrong with a history request, in the reader's words. */
+export const historyErrorCodeSchema = Type.Union([
+  /** The id names no position on the active branch, so nothing can be paged from it. */
+  Type.Literal("unknown_cursor"),
+  /** The server has no live instance to relay the request to. */
+  Type.Literal("instance_not_found"),
+  /** The entry has no body of the part the caller asked for. */
+  Type.Literal("not_found"),
+])
+
+/** A reply as the extension writes it: the socket is the instance, so no id. */
+function historyReplySchema<const T extends string>(type: T, fields: SessionPayload) {
+  return Type.Object(
+    { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal(type), requestId: Type.String(), ...fields },
+    { additionalProperties: false },
+  )
+}
+
+/** The same reply on its way to a browser: the server stamps the instance id. */
+function historyReplyFrameSchema<const T extends string>(type: T, fields: SessionPayload) {
+  return Type.Object(
+    {
+      v: Type.Literal(PROTOCOL_VERSION),
+      type: Type.Literal(type),
+      requestId: Type.String(),
+      instanceId: Type.String(),
+      ...fields,
+    },
+    { additionalProperties: false },
+  )
+}
+
+const historyPageReply = historyReplySchema("history.page", pageReplyFields)
+const historyPageFrame = historyReplyFrameSchema("history.page", pageReplyFields)
+
+export const historyPageReplySchema = historyPageReply
+export const historyPageFrameSchema = historyPageFrame
+
+export const historyPageErrorReplySchema = historyReplySchema("history.page", {
+  ok: Type.Literal(false),
+  code: historyErrorCodeSchema,
+})
+export const historyPageErrorFrameSchema = historyReplyFrameSchema("history.page", {
+  ok: Type.Literal(false),
+  code: historyErrorCodeSchema,
+})
+
+const blobReplyFields: SessionPayload = {
+  ok: Type.Literal(true),
+  entryId: Type.String(),
+  part: historyBlobPartSchema,
+  /** The full text of a thinking or tool-result body. */
+  text: Type.Optional(Type.String()),
+  /** The bytes of an image body, base64, with its mime type. */
+  data: Type.Optional(Type.String()),
+  mimeType: Type.Optional(Type.String()),
+}
+
+export const historyBlobReplySchema = historyReplySchema("history.blob.get", blobReplyFields)
+export const historyBlobFrameSchema = historyReplyFrameSchema("history.blob.get", blobReplyFields)
+export const historyBlobErrorReplySchema = historyReplySchema("history.blob.get", {
+  ok: Type.Literal(false),
+  code: historyErrorCodeSchema,
+})
+export const historyBlobErrorFrameSchema = historyReplyFrameSchema("history.blob.get", {
+  ok: Type.Literal(false),
+  code: historyErrorCodeSchema,
+})
 
 export type Cwd = Static<typeof cwdSchema>
 export type Machine = Static<typeof machineSchema>
@@ -567,6 +783,34 @@ export type SessionRun = Static<typeof sessionRunSchema>
 export type SessionCompaction = Static<typeof sessionCompactionSchema>
 export type SessionQueue = Static<typeof sessionQueueSchema>
 export type SessionThinkingLevel = Static<typeof sessionThinkingLevelSchema>
+export type SessionHead = Static<typeof sessionHeadSchema>
+export type SessionEntryId = Static<typeof sessionEntryIdSchema>
+
+export type InstanceSnapshot = Static<typeof instanceSnapshotSchema>
+export type SnapshotStreaming = Static<typeof snapshotStreamingSchema>
+export type HistorySubscribe = Static<typeof historySubscribeSchema>
+export type HistoryPageRequest = Static<typeof historyPageRequestSchema>
+export type HistoryPageFrame = Static<typeof historyPageFrameSchema>
+export type HistoryPageReply = Static<typeof historyPageReplySchema>
+export type HistoryPageErrorFrame = Static<typeof historyPageErrorFrameSchema>
+export type HistoryPageErrorReply = Static<typeof historyPageErrorReplySchema>
+export type HistoryBlobPart = Static<typeof historyBlobPartSchema>
+export type HistoryBlobRequest = Static<typeof historyBlobRequestSchema>
+export type HistoryBlobFrame = Static<typeof historyBlobFrameSchema>
+export type HistoryBlobReply = Static<typeof historyBlobReplySchema>
+export type HistoryBlobErrorFrame = Static<typeof historyBlobErrorFrameSchema>
+export type HistoryBlobErrorReply = Static<typeof historyBlobErrorReplySchema>
+export type HistoryErrorCode = Static<typeof historyErrorCodeSchema>
+
+/** A history request a browser sends and the server relays to the machine. */
+export type HistoryRequest = HistoryPageRequest | HistoryBlobRequest
+
+/** The answer the extension writes back; the server stamps the instance id. */
+export type HistoryReply =
+  | HistoryPageReply
+  | HistoryPageErrorReply
+  | HistoryBlobReply
+  | HistoryBlobErrorReply
 
 export type PromptDisposition = Static<typeof promptDispositionSchema>
 export type StreamingBehavior = Static<typeof streamingBehaviorSchema>
@@ -591,6 +835,8 @@ export type ResponseFrame = ResPrompt | ResAbort | ResError
 
 /** Every projected session frame, as the server fans it out to web clients. */
 export type SessionFrame =
+  | SessionHead
+  | SessionEntryId
   | SessionMessageDelta
   | SessionMessage
   | SessionTool
@@ -608,14 +854,31 @@ export type ServerFrame =
   | InstanceUpdated
   | InstanceStale
   | InstanceLeft
+  | InstanceSnapshot
   | HelloRejected
   | SessionFrame
   | ResponseFrame
+  | HistoryPageFrame
+  | HistoryPageErrorFrame
+  | HistoryBlobFrame
+  | HistoryBlobErrorFrame
 
-export type ClientFrame = HelloWeb | HelloExtension | Heartbeat | InstanceUpdateRequest | CmdPromptRequest | CmdAbortRequest
+export type ClientFrame =
+  | HelloWeb
+  | HelloExtension
+  | Heartbeat
+  | InstanceUpdateRequest
+  | CmdPromptRequest
+  | CmdAbortRequest
+  | HistorySubscribe
+  | HistoryPageRequest
+  | HistoryBlobRequest
 
-/** Every frame an extension may write; session events are projected, not forwarded. */
-export type ExtensionFrame = ClientFrame | SessionEvent | ResPromptEvent | ResAbortEvent | ResErrorEvent
+/**
+ * Every frame an extension may write. Session events only; command responses
+ * and history replies are relayed rather than projected.
+ */
+export type ExtensionFrame = ClientFrame | SessionEvent | HistoryReply | ResPromptEvent | ResAbortEvent | ResErrorEvent
 
 /** The fields every wire frame shares. Unknown fields are allowed when reading. */
 export interface Envelope {

@@ -6,6 +6,7 @@ import {
   type ExtensionFrame,
   type Heartbeat,
   type HelloExtension,
+  type HistoryReply,
   type InstanceUpdateRequest,
   type SessionEvent,
 } from "@piswitch/protocol"
@@ -22,6 +23,13 @@ export interface ExtensionConnectionOptions {
   /** A command the server relayed to this instance's socket. */
   onCommand?: (frame: Envelope) => void
   onLog?: (message: string) => void
+  /**
+   * A request the server relayed onto this socket (`history.page`,
+   * `history.blob.get`). Answer it with `reply`.
+   */
+  onRequest?: (frame: Envelope) => void
+  /** The hello is on the wire, so the first frames may follow it. */
+  onOpen?: () => void
 }
 
 interface WebSocketWithHeaders {
@@ -73,6 +81,8 @@ export class ExtensionConnection {
       this.#heartbeat = setInterval(() => {
         if (socket.readyState === WebSocket.OPEN) socket.send(encodeFrame(heartbeat))
       }, interval)
+
+      this.#options.onOpen?.()
     }
 
     socket.onmessage = (event) => {
@@ -88,6 +98,10 @@ export class ExtensionConnection {
       }
       if (read.frame.type.startsWith("cmd.")) {
         this.#options.onCommand?.(read.frame)
+        return
+      }
+      if (read.frame.type === "history.page" || read.frame.type === "history.blob.get") {
+        this.#options.onRequest?.(read.frame)
       }
     }
 
@@ -126,6 +140,11 @@ export class ExtensionConnection {
   sendFrame(frame: ExtensionFrame): void {
     if (!this.#socket || this.#socket.readyState !== WebSocket.OPEN) return
     this.#socket.send(encodeFrame(frame))
+  }
+
+  /** The answer to a relayed history request; the server stamps the instance id. */
+  reply(reply: HistoryReply): void {
+    this.sendFrame(reply)
   }
 
   /** Close cleanly, so the server skips stale and removes the instance now. */

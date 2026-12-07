@@ -1,6 +1,14 @@
 import {
+  HISTORY_PAGE_LIMIT,
+  HISTORY_PAGE_MAX_BYTES,
   encodeFrame,
   readFrame,
+  type ClientFrame,
+  type HistoryBlobFrame,
+  type HistoryBlobPart,
+  type HistoryPageErrorFrame,
+  type HistoryPageFrame,
+  type InstanceSnapshot,
   type InstanceView,
   type ResAbort,
   type ResError,
@@ -13,9 +21,31 @@ import type { ComposerNotice } from "./ComposerView"
 import { abortRequest, commandErrorLabel, dispositionLabel, promptRequest, type ComposerAction } from "./composer"
 import { TranscriptPane } from "./TranscriptPane"
 import { applyFrame, emptyTree, findInstance, instanceCount, type TreeState } from "./tree"
-import { applySessionFrame, emptyTranscript, type TranscriptState } from "./transcript"
+import {
+  applyBlob,
+  applyBlobError,
+  applyHistoryError,
+  applyHistoryPage,
+  applySessionFrame,
+  applySnapshot,
+  emptyTranscript,
+  markHistoryUnprovable,
+  requestBody,
+  type TranscriptState,
+} from "./transcript"
 
 type ConnectionState = "connecting" | "open" | "closed"
+
+interface PageRequest {
+  instanceId: string
+  direction: "older" | "newer"
+}
+
+interface BodyRequest {
+  instanceId: string
+  entryId: string
+  part: HistoryBlobPart
+}
 
 function connectionLabel(state: ConnectionState): string {
   if (state === "open") return "Connected"
@@ -26,10 +56,6 @@ function connectionLabel(state: ConnectionState): string {
 function socketUrl(): string {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:"
   return `${scheme}//${window.location.host}/`
-}
-
-function isSessionFrame(type: string): boolean {
-  return type.startsWith("session.")
 }
 
 function isResponseFrame(type: string): boolean {
@@ -43,6 +69,74 @@ export function App() {
   const [connection, setConnection] = useState<ConnectionState>("connecting")
   const [notices, setNotices] = useState<Record<string, ComposerNotice>>({})
   const socketRef = useRef<WebSocket | undefined>(undefined)
+  const requestCounter = useRef(0)
+  const pageRequests = useRef(new Map<string, PageRequest>())
+  const bodyRequests = useRef(new Map<string, BodyRequest>())
+
+  const send = (frame: ClientFrame) => {
+    const socket = socketRef.current
+    if (socket && socket.readyState === WebSocket.OPEN) socket.send(encodeFrame(frame))
+  }
+
+  const update = (instanceId: string, apply: (state: TranscriptState) => TranscriptState) => {
+    setTranscripts((current) => ({
+      ...current,
+      [instanceId]: apply(current[instanceId] ?? emptyTranscript),
+    }))
+  }
+
+  /**
+   * A history request is answered on the socket that asked, so its request id is
+   * all the browser keeps: which instance and which direction it belongs to.
+   */
+  const requestPage = (instanceId: string, direction: "older" | "newer", cursor?: string) => {
+    const requestId = `page-${(requestCounter.current += 1)}`
+    pageRequests.current.set(requestId, { instanceId, direction })
+    update(instanceId, (state) => ({
+      ...state,
+      history: state.history ? { ...state.history, loading: true } : state.history,
+    }))
+    send({
+      v: 1,
+      type: "history.page",
+      requestId,
+      instanceId,
+      ...(cursor ? (direction === "older" ? { beforeEntryId: cursor } : { afterEntryId: cursor }) : {}),
+      limit: HISTORY_PAGE_LIMIT,
+      maxBytes: HISTORY_PAGE_MAX_BYTES,
+      branch: "active",
+    })
+  }
+
+  const loadOlder = (instanceId: string) => {
+    const history = transcripts[instanceId]?.history
+    if (!history || !history.hasOlder || history.loading) return
+
+    if (!history.oldestEntryId) {
+      update(instanceId, (state) =>
+        markHistoryUnprovable(
+          state,
+          "Earlier messages cannot be paged from here: the terminal did not name the entry the tail starts at.",
+        ),
+      )
+      return
+    }
+    requestPage(instanceId, "older", history.oldestEntryId)
+  }
+
+  const fetchBody = (instanceId: string, entryId: string, part: HistoryBlobPart) => {
+    const requestId = `body-${(requestCounter.current += 1)}`
+    bodyRequests.current.set(requestId, { instanceId, entryId, part })
+    update(instanceId, (state) => requestBody(state, entryId, part))
+    send({ v: 1, type: "history.blob.get", requestId, instanceId, entryId, part })
+  }
+
+  const select = (instanceId: string) => {
+    setSelected(instanceId)
+    // First paint comes from the server's ring; this never reaches the machine.
+    send({ v: 1, type: "history.subscribe", instanceId })
+    setTranscripts((current) => ({ ...current, [instanceId]: current[instanceId] ?? emptyTranscript }))
+  }
 
   useEffect(() => {
     const socket = new WebSocket(socketUrl())
@@ -64,6 +158,7 @@ export function App() {
       if (typeof event.data !== "string") return
       const read = readFrame(event.data)
       if (!read.ok) return
+      const frame = read.frame
 
       if (isResponseFrame(read.frame.type)) {
         if (read.frame.type === "res.prompt") {
@@ -88,24 +183,51 @@ export function App() {
         return
       }
 
-      if (isSessionFrame(read.frame.type)) {
-        const frame = read.frame as unknown as SessionFrame
-        setTranscripts((current) => ({
-          ...current,
-          [frame.instanceId]: applySessionFrame(current[frame.instanceId] ?? emptyTranscript, frame),
-        }))
+      if (frame.type === "instance.snapshot") {
+        const snapshot = frame as unknown as InstanceSnapshot
+        update(snapshot.instanceId, (state) => applySnapshot(state, snapshot))
         return
       }
 
-      const frame = read.frame as unknown as ServerFrame
-      setTree((current) => applyFrame(current, frame))
+      if (frame.type === "history.page") {
+        const pending = pageRequests.current.get(String(frame.requestId))
+        if (!pending) return
+        pageRequests.current.delete(String(frame.requestId))
+        update(pending.instanceId, (state) =>
+          frame.ok === false
+            ? applyHistoryError(state, frame as unknown as HistoryPageErrorFrame, pending.direction)
+            : applyHistoryPage(state, frame as unknown as HistoryPageFrame, pending.direction),
+        )
+        return
+      }
 
-      if (frame.type === "instance.left") {
+      if (frame.type === "history.blob.get") {
+        const pending = bodyRequests.current.get(String(frame.requestId))
+        if (!pending) return
+        bodyRequests.current.delete(String(frame.requestId))
+        update(pending.instanceId, (state) =>
+          frame.ok === false
+            ? applyBlobError(state, pending.entryId, pending.part)
+            : applyBlob(state, frame as unknown as HistoryBlobFrame),
+        )
+        return
+      }
+
+      if (frame.type.startsWith("session.")) {
+        const sessionFrame = frame as unknown as SessionFrame
+        update(sessionFrame.instanceId, (state) => applySessionFrame(state, sessionFrame))
+        return
+      }
+
+      const serverFrame = frame as unknown as ServerFrame
+      setTree((current) => applyFrame(current, serverFrame))
+
+      if (serverFrame.type === "instance.left") {
         setTranscripts((current) => {
-          const { [frame.instanceId]: _gone, ...rest } = current
+          const { [serverFrame.instanceId]: _gone, ...rest } = current
           return rest
         })
-        setSelected((current) => (current === frame.instanceId ? undefined : current))
+        setSelected((current) => (current === serverFrame.instanceId ? undefined : current))
       }
     }
 
@@ -165,6 +287,8 @@ export function App() {
             onPrompt={sendPrompt}
             onAbort={abortRun}
             {...(notices[instance.instanceId] ? { composerNotice: notices[instance.instanceId] } : {})}
+            onLoadOlder={() => loadOlder(instance.instanceId)}
+            onFetchBody={(entryId, part) => fetchBody(instance.instanceId, entryId, part)}
           />
         ) : count === 0 ? (
           <section className="empty" aria-live="polite">
@@ -203,7 +327,7 @@ export function App() {
                               type="button"
                               className="instance"
                               data-state={entry.state}
-                              onClick={() => setSelected(entry.instanceId)}
+                              onClick={() => select(entry.instanceId)}
                             >
                               <span className="instance-name">{entry.name}</span>
                               <span className="state-badge" data-state={entry.state}>

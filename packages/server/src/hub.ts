@@ -1,23 +1,29 @@
-import type {
-  CommandFrame,
-  Cwd,
-  InstanceJoined,
-  InstanceLeft,
-  InstanceStale,
-  InstanceUpdated,
-  InstanceView,
-  Machine,
-  ResponseFrame,
-  ServerFrame,
-  SessionEvent,
-  SessionFrame,
-  TreeCwd,
-  TreeMachine,
-  TreeSnapshot,
+import {
+  HISTORY_RING_MAX_BYTES,
+  HISTORY_RING_MAX_RECORDS,
+  type CommandFrame,
+  type Cwd,
+  type HistoryRequest,
+  type InstanceJoined,
+  type InstanceLeft,
+  type InstanceSnapshot,
+  type InstanceStale,
+  type InstanceUpdated,
+  type InstanceView,
+  type Machine,
+  type ResponseFrame,
+  type ServerFrame,
+  type SessionEvent,
+  type SessionFrame,
+  type TranscriptRecord,
+  type TreeCwd,
+  type TreeMachine,
+  type TreeSnapshot,
 } from "@piswitch/protocol"
 
 export interface HubClient {
-  send(frame: ServerFrame | CommandFrame): void
+  /** A command goes to an extension socket, a history request is relayed, anything else is fanned out. */
+  send(frame: ServerFrame | CommandFrame | HistoryRequest): void
 }
 
 export interface InstanceRegistration {
@@ -64,8 +70,41 @@ export interface Hub {
   command(instanceId: string, frame: CommandFrame, reply: HubClient): boolean
   /** Deliver one extension response to the web client that made the request. */
   respond(frame: ResponseFrame): boolean
+  /**
+   * First paint for one instance: the ring of records the server already holds,
+   * with the session's identity. Never blocks on the machine.
+   */
+  snapshot(instanceId: string): InstanceSnapshot | undefined
+  /** Relay a history request to the instance's extension socket. */
+  forward(instanceId: string, frame: HistoryRequest): boolean
   instanceCount(): number
   dispose(): void
+}
+
+/**
+ * The last records of one instance, kept for first paint: bounded by count and
+ * by bytes, so a browser paints without a round-trip and a long session does not
+ * grow the server. `evicted` records whether the ring still reaches the
+ * beginning of the session.
+ */
+interface HistoryRing {
+  sessionId: string | null
+  leafId: string | null
+  entryCount: number
+  records: TranscriptRecord[]
+  evicted: boolean
+}
+
+function newRing(): HistoryRing {
+  return { sessionId: null, leafId: null, entryCount: 0, records: [], evicted: false }
+}
+
+function recordBytes(record: TranscriptRecord): number {
+  return new TextEncoder().encode(JSON.stringify(record)).length
+}
+
+function ringBytes(records: TranscriptRecord[]): number {
+  return records.reduce((total, record) => total + recordBytes(record), 0)
 }
 
 interface LiveInstance {
@@ -76,6 +115,7 @@ interface LiveInstance {
   state: "live" | "stale"
   seq: number
   client: HubClient
+  history: HistoryRing
   staleTimer?: ReturnType<typeof setTimeout>
   goneTimer?: ReturnType<typeof setTimeout>
 }
@@ -206,6 +246,7 @@ export function createHub(options: HubOptions = {}): Hub {
       state: "live",
       seq: nextSeq(),
       client,
+      history: newRing(),
     }
     instances.set(instance.instanceId, instance)
     armStaleTimer(instance)
@@ -262,6 +303,7 @@ export function createHub(options: HubOptions = {}): Hub {
     const instance = instances.get(instanceId)
     if (!instance) return false
 
+    observe(instance.history, event)
     const frame: SessionFrame = { ...event, seq: nextSeq(), instanceId }
     broadcast(frame)
     return true
@@ -292,6 +334,74 @@ export function createHub(options: HubOptions = {}): Hub {
       return false
     }
     return true
+  }
+
+  /**
+   * Keep the ring and the session's identity current from what the extension
+   * projects. Committed records are what a browser paints; the head is where the
+   * session stands; the entry id names the record that preceded it. Deltas, tool
+   * activity and run lifecycle are live-only and leave the ring alone.
+   */
+  function observe(history: HistoryRing, event: SessionEvent) {
+    if (event.type === "session.message") {
+      history.records.push(event.record)
+      while (
+        history.records.length > HISTORY_RING_MAX_RECORDS ||
+        // A single record is always kept: the projection caps the bodies that
+        // would make one enormous, and an empty ring paints nothing at all.
+        (history.records.length > 1 && ringBytes(history.records) > HISTORY_RING_MAX_BYTES)
+      ) {
+        history.records.shift()
+        history.evicted = true
+      }
+      return
+    }
+
+    if (event.type === "session.entry_id") {
+      const newest = history.records.length - 1
+      if (newest >= 0 && !history.records[newest].entryId) {
+        history.records[newest] = { ...history.records[newest], entryId: event.entryId }
+      }
+      return
+    }
+
+    if (event.type === "session.head") {
+      history.sessionId = event.sessionId
+      history.leafId = event.leafId
+      history.entryCount = event.entryCount
+    }
+  }
+
+  function snapshot(instanceId: string): InstanceSnapshot | undefined {
+    const instance = instances.get(instanceId)
+    if (!instance) return undefined
+
+    const { history } = instance
+    const oldestEntryId = history.records[0]?.entryId
+    return {
+      v: 1,
+      type: "instance.snapshot",
+      seq: nextSeq(),
+      instanceId,
+      sessionId: history.sessionId,
+      leafId: history.leafId,
+      entryCount: history.entryCount,
+      complete: !history.evicted,
+      ...(oldestEntryId ? { oldestEntryId } : {}),
+      records: [...history.records],
+    }
+  }
+
+  function forward(instanceId: string, frame: HistoryRequest) {
+    const instance = instances.get(instanceId)
+    if (!instance) return false
+
+    try {
+      instance.client.send(frame)
+      return true
+    } catch {
+      return false
+    }
   }
 
   function list(): TreeSnapshot {
@@ -368,6 +478,8 @@ export function createHub(options: HubOptions = {}): Hub {
     publish,
     command,
     respond,
+    snapshot,
+    forward,
     instanceCount: () => instances.size,
     dispose,
   }

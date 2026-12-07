@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto"
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
+import { PROTOCOL_VERSION } from "@piswitch/protocol"
 import { CommandBridge } from "./commands"
 import { ExtensionConnection } from "./connection"
 import { configFile, loadOrCreateConfig, resolveToken } from "./config"
+import { HistoryBridge, committedEntryId, headEvent } from "./history"
 import { cwdDescriptor, defaultInstanceName } from "./identity"
 import { SessionBridge } from "./session-bridge"
 
@@ -46,12 +48,16 @@ export default function piSwitch(pi: ExtensionAPI) {
   let connection: ExtensionConnection | undefined
   let bridge: SessionBridge | undefined
   let commands: CommandBridge | undefined
+  let history: HistoryBridge | undefined
+  /** The live context of the bound session: where `history.page` reads from. */
+  let sessionContext: ExtensionContext | undefined
 
   const closeConnection = (reason: string) => {
     connection?.close(reason)
     connection = undefined
     bridge = undefined
     commands = undefined
+    history = undefined
   }
 
   const announceName = (ctx: ExtensionContext, name: string | undefined) => {
@@ -59,8 +65,39 @@ export default function piSwitch(pi: ExtensionAPI) {
     connection.rename(name ?? defaultInstanceName(ctx.cwd, ctx.model?.id))
   }
 
+  const announceHead = (ctx: ExtensionContext) => {
+    connection?.sendEvent(headEvent(ctx.sessionManager))
+  }
+
+  /**
+   * Tell the server which entry the record it just received became, and where the
+   * session now stands. Both are only observable after pi persists the message,
+   * which is one macrotask after the handler: read on `setImmediate` and again on
+   * a zero timer, because their order flips under load.
+   */
+  const announceCommit = (ctx: ExtensionContext, previousLeafId: string | null) => {
+    let attempts = 0
+    let announced = false
+    const attempt = () => {
+      attempts += 1
+      if (!connection || announced) return
+
+      const entryId = committedEntryId(ctx.sessionManager, previousLeafId)
+      if (entryId) {
+        connection.sendEvent({ v: PROTOCOL_VERSION, type: "session.entry_id", entryId })
+      }
+      if (entryId || attempts >= 2) {
+        announced = true
+        announceHead(ctx)
+      }
+    }
+    setImmediate(attempt)
+    setTimeout(attempt, 0)
+  }
+
   pi.on("session_start", async (_event, ctx) => {
     closeConnection("session_replaced")
+    sessionContext = ctx
 
     let config
     try {
@@ -90,6 +127,8 @@ export default function piSwitch(pi: ExtensionAPI) {
       },
       onCommand: (frame) => commands?.handleFrame(frame),
       onLog: note,
+      onOpen: () => announceHead(ctx),
+      onRequest: (frame) => history?.handle(frame),
     })
     try {
       established.start()
@@ -100,7 +139,6 @@ export default function piSwitch(pi: ExtensionAPI) {
 
     connection = established
     bridge = new SessionBridge({ send: (event) => established.sendEvent(event) })
-
     const session = ctx.sessionManager
     commands = new CommandBridge({
       target: {
@@ -113,6 +151,10 @@ export default function piSwitch(pi: ExtensionAPI) {
       },
       send: (frame) => established.sendFrame(frame),
     })
+    history = new HistoryBridge({
+      read: () => sessionContext?.sessionManager,
+      send: (reply) => established.reply(reply),
+    })
   })
 
   pi.on("session_info_changed", (event, ctx) => {
@@ -121,6 +163,7 @@ export default function piSwitch(pi: ExtensionAPI) {
 
   pi.on("session_shutdown", () => {
     closeConnection("session_shutdown")
+    sessionContext = undefined
   })
 
   // The projection: every subscription below either becomes a projected session
@@ -136,9 +179,11 @@ export default function piSwitch(pi: ExtensionAPI) {
     bridge?.handle({ type: "message_update", assistantMessageEvent: event.assistantMessageEvent })
   })
 
-  pi.on("message_end", (event) => {
+  pi.on("message_end", (event, ctx) => {
+    const previousLeafId = ctx.sessionManager.getLeafId()
     const web = commands?.handleMessageEnd(event.message)
     bridge?.handle({ type: "message_end", message: event.message, ...(web ? { origin: "web" as const } : {}) })
+    if (bridge) announceCommit(ctx, previousLeafId)
   })
 
   pi.on("tool_execution_start", (event) => {
@@ -170,7 +215,7 @@ export default function piSwitch(pi: ExtensionAPI) {
     bridge?.handle({ type: "compaction_start", reason: event.reason, willRetry: event.willRetry })
   })
 
-  pi.on("session_compact", (event) => {
+  pi.on("session_compact", (event, ctx) => {
     bridge?.handle({
       type: "compaction_end",
       reason: event.reason,
@@ -179,6 +224,8 @@ export default function piSwitch(pi: ExtensionAPI) {
       summary: event.compactionEntry.summary,
       firstKeptEntryId: event.compactionEntry.firstKeptEntryId,
     })
+    // Compaction appends an entry, so the count the browser paints is now stale.
+    announceHead(ctx)
   })
 
   pi.on("session_compact_failed", (event) => {

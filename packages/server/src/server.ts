@@ -8,6 +8,13 @@ import {
   encodeFrame,
   helloExtensionSchema,
   helloWebSchema,
+  historyBlobErrorReplySchema,
+  historyBlobReplySchema,
+  historyBlobRequestSchema,
+  historyPageErrorReplySchema,
+  historyPageReplySchema,
+  historyPageRequestSchema,
+  historySubscribeSchema,
   instanceUpdateRequestSchema,
   protocolRangeSchema,
   protocolSupportsVersion,
@@ -24,6 +31,7 @@ import {
   type Envelope,
   type HelloExtension,
   type HelloRejected,
+  type HistoryRequest,
   type ProtocolRange,
   type ResAbortEvent,
   type ResErrorEvent,
@@ -65,6 +73,19 @@ interface SocketData {
   instanceId?: string
   client?: HubClient
   unsubscribe?: () => void
+}
+
+/**
+ * One relayed history request: the server holds only where to send the answer.
+ * The client owns the deadline (#4); the server relays and forgets.
+ */
+interface PendingRequest {
+  requester: Bun.ServerWebSocket<SocketData>
+  instanceId: string
+}
+
+function isHistoryRequest(type: string): boolean {
+  return type === "history.page" || type === "history.blob.get"
 }
 
 function isWebSocketUpgrade(request: Request): boolean {
@@ -110,6 +131,9 @@ export function startServer(options: ServerOptions): RunningServer {
     staleAfterMs: options.staleAfterMs,
     goneAfterMs: options.goneAfterMs,
   })
+
+  const pending = new Map<string, PendingRequest>()
+  const pendingKey = (instanceId: string, requestId: string) => `${instanceId}\u0000${requestId}`
 
   const app = new Hono()
 
@@ -199,6 +223,9 @@ export function startServer(options: ServerOptions): RunningServer {
       },
       close(socket, code, reason) {
         if (socket.data.unsubscribe) socket.data.unsubscribe()
+        for (const [key, request] of pending) {
+          if (request.requester === socket) pending.delete(key)
+        }
         if (socket.data.role === "extension" && socket.data.instanceId) {
           hub.leave(socket.data.instanceId, reason || "socket_closed")
           log("info", "instance.left", {
@@ -212,7 +239,15 @@ export function startServer(options: ServerOptions): RunningServer {
     },
   })
 
-  function send(socket: Bun.ServerWebSocket<SocketData>, frame: ServerFrame | CommandFrame) {
+  /**
+   * One frame, one socket. A blob body is the only thing that can outgrow a
+   * single frame here; chunking and reassembly above the transport threshold is
+   * #18's, and this is the one place that would have to hand a frame over.
+   */
+  function send(
+    socket: Bun.ServerWebSocket<SocketData>,
+    frame: ServerFrame | CommandFrame | HistoryRequest,
+  ) {
     try {
       socket.send(encodeFrame(frame))
     } catch {
@@ -436,7 +471,75 @@ export function startServer(options: ServerOptions): RunningServer {
       return
     }
 
+    if (socket.data.role === "web" && frame.type === "history.subscribe") {
+      if (!checkRead(historySubscribeSchema, frame)) return
+      const snapshot = hub.snapshot(frame.instanceId as string)
+      if (snapshot) send(socket, snapshot)
+      return
+    }
+
+    if (socket.data.role === "web" && isHistoryRequest(frame.type)) {
+      relayToInstance(socket, frame)
+      return
+    }
+
+    if (socket.data.role === "extension" && socket.data.instanceId && isHistoryRequest(frame.type)) {
+      relayToRequester(socket, frame)
+      return
+    }
+
     // Readers ignore frames they do not understand within a major version.
+  }
+
+  /**
+   * Hand a browser's history request to the machine that owns the session. An
+   * instance this server does not hold is answered now, not waited on.
+   */
+  function relayToInstance(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
+    const schema = frame.type === "history.page" ? historyPageRequestSchema : historyBlobRequestSchema
+    if (!checkRead(schema, frame)) return
+
+    const request = frame as unknown as HistoryRequest
+    if (!hub.forward(request.instanceId, request)) {
+      send(socket, {
+        v: PROTOCOL_VERSION,
+        type: request.type,
+        requestId: request.requestId,
+        instanceId: request.instanceId,
+        ok: false,
+        code: "instance_not_found",
+      })
+      return
+    }
+
+    pending.set(pendingKey(request.instanceId, request.requestId), {
+      requester: socket,
+      instanceId: request.instanceId,
+    })
+  }
+
+  /** Hand the machine's answer back to the browser that asked, stamped with the instance. */
+  function relayToRequester(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
+    const instanceId = socket.data.instanceId
+    if (!instanceId || typeof frame.requestId !== "string") return
+
+    const key = pendingKey(instanceId, frame.requestId)
+    const request = pending.get(key)
+    if (!request) return
+    pending.delete(key)
+
+    const failed = frame.ok === false
+    const schema =
+      frame.type === "history.page"
+        ? failed
+          ? historyPageErrorReplySchema
+          : historyPageReplySchema
+        : failed
+          ? historyBlobErrorReplySchema
+          : historyBlobReplySchema
+    if (!checkRead(schema, frame)) return
+
+    send(request.requester, { ...frame, instanceId } as unknown as ServerFrame)
   }
 
   const origin = `http://${hostname}:${server.port}`
