@@ -1,12 +1,27 @@
-import type { InstanceView, RecordBlock, TranscriptRecord } from "@piswitch/protocol"
-import { useEffect, useRef } from "react"
-import { toolSummary, type StreamingTurn, type TranscriptItem, type TranscriptState } from "./transcript"
+import type { HistoryBlobPart, InstanceView, RecordBlock, TranscriptRecord } from "@piswitch/protocol"
+import { useLayoutEffect, useRef } from "react"
+import {
+  bodyKey,
+  toolSummary,
+  type FetchedBody,
+  type StreamingTurn,
+  type TranscriptItem,
+  type TranscriptState,
+} from "./transcript"
 
 const ROLE_LABEL: Record<string, string> = {
   user: "You",
   assistant: "Assistant",
   custom: "Message",
   toolResult: "Tool result",
+}
+
+/** How close to the top or bottom counts as "at the edge" of the scrollport. */
+const EDGE_PX = 48
+
+export interface BodyLookup {
+  bodies?: Record<string, FetchedBody>
+  onFetchBody?(entryId: string, part: HistoryBlobPart): void
 }
 
 function recordTone(record: TranscriptRecord): "normal" | "error" {
@@ -31,7 +46,56 @@ function TextList({ blocks }: { blocks: RecordBlock[] }) {
   )
 }
 
-function ThinkingDisclosure({ text, truncated }: { text: string; truncated: boolean }) {
+/**
+ * The one affordance for a body the projection capped: fetch it by entry id
+ * when a person asks for it, and say what happened when it cannot be fetched.
+ */
+function BodyControl({
+  entryId,
+  part,
+  body,
+  onFetchBody,
+  label,
+}: {
+  entryId: string | undefined
+  part: HistoryBlobPart
+  body: FetchedBody | undefined
+  onFetchBody?(entryId: string, part: HistoryBlobPart): void
+  label: string
+}) {
+  if (!entryId) return <p className="cap-note">The full body is not addressable.</p>
+  if (body?.state === "loading") return <p className="cap-note">Loading {label}…</p>
+  if (body?.state === "missing") return <p className="cap-note">The {label} is no longer on the terminal.</p>
+  if (body?.state === "ready" || body?.state === "image") return null
+
+  return (
+    <button
+      type="button"
+      className="body-button"
+      onClick={() => onFetchBody?.(entryId, part)}
+      disabled={!onFetchBody}
+    >
+      Load full {label}
+    </button>
+  )
+}
+
+function ThinkingDisclosure({
+  text,
+  truncated,
+  entryId,
+  bodies,
+  onFetchBody,
+}: {
+  text: string
+  truncated: boolean
+  entryId?: string
+  bodies?: Record<string, FetchedBody>
+  onFetchBody?(entryId: string, part: HistoryBlobPart): void
+}) {
+  const body = entryId ? bodies?.[bodyKey(entryId, "thinking")] : undefined
+  const full = body?.state === "ready" ? body.text : undefined
+
   return (
     <details className="disclosure-block thinking-block">
       <summary>
@@ -40,17 +104,47 @@ function ThinkingDisclosure({ text, truncated }: { text: string; truncated: bool
             ▸
           </span>
           <strong>Thinking</strong>
-          {truncated ? <span className="muted">· capped, full body on demand</span> : null}
+          {truncated && full === undefined ? <span className="muted">· capped</span> : null}
         </span>
       </summary>
       <div className="disclosure-body">
-        <p className="thinking-copy">{text}</p>
+        <p className="thinking-copy">{full ?? text}</p>
+        {truncated ? (
+          <BodyControl
+            entryId={entryId}
+            part="thinking"
+            body={body}
+            onFetchBody={onFetchBody}
+            label="thinking"
+          />
+        ) : null}
       </div>
     </details>
   )
 }
 
-function ImageCard({ block }: { block: Extract<RecordBlock, { type: "image" }> }) {
+function ImageCard({
+  block,
+  bodies,
+  onFetchBody,
+}: {
+  block: Extract<RecordBlock, { type: "image" }>
+  bodies?: Record<string, FetchedBody>
+  onFetchBody?(entryId: string, part: HistoryBlobPart): void
+}) {
+  const body = block.ref ? bodies?.[bodyKey(block.ref, "image")] : undefined
+
+  if (body?.state === "image") {
+    return (
+      <figure className="image-entry">
+        <img src={`data:${body.mimeType};base64,${body.data}`} alt={body.mimeType || "image"} />
+        <figcaption>
+          <span className="mono">{body.mimeType}</span>
+        </figcaption>
+      </figure>
+    )
+  }
+
   return (
     <figure className="image-entry">
       <div className="image-placeholder" aria-hidden="true">
@@ -58,13 +152,26 @@ function ImageCard({ block }: { block: Extract<RecordBlock, { type: "image" }> }
       </div>
       <figcaption>
         <span className="mono">{block.mimeType || "image"}</span>
-        <span>full body on demand</span>
+        <BodyControl entryId={block.ref || undefined} part="image" body={body} onFetchBody={onFetchBody} label="image" />
       </figcaption>
     </figure>
   )
 }
 
-function ToolResultCard({ block }: { block: Extract<RecordBlock, { type: "toolResult" }> }) {
+function ToolResultCard({
+  block,
+  entryId,
+  bodies,
+  onFetchBody,
+}: {
+  block: Extract<RecordBlock, { type: "toolResult" }>
+  entryId?: string
+  bodies?: Record<string, FetchedBody>
+  onFetchBody?(entryId: string, part: HistoryBlobPart): void
+}) {
+  const body = entryId ? bodies?.[bodyKey(entryId, "toolResult")] : undefined
+  const full = body?.state === "ready" ? body.text : undefined
+
   return (
     <details className="disclosure-block tool-card" data-status={block.isError ? "error" : "ok"}>
       <summary>
@@ -80,15 +187,23 @@ function ToolResultCard({ block }: { block: Extract<RecordBlock, { type: "toolRe
       </summary>
       <div className="disclosure-body">
         <pre role="region" aria-label={`${block.toolName} output`} tabIndex={0}>
-          <code>{block.text}</code>
+          <code>{full ?? block.text}</code>
         </pre>
-        {block.truncated ? <p className="cap-note">Output capped; the full body is fetched on demand.</p> : null}
+        {block.truncated ? (
+          <BodyControl
+            entryId={entryId}
+            part="toolResult"
+            body={body}
+            onFetchBody={onFetchBody}
+            label="output"
+          />
+        ) : null}
       </div>
     </details>
   )
 }
 
-function MessageCard({ record }: { record: TranscriptRecord }) {
+function MessageCard({ record, bodies, onFetchBody }: { record: TranscriptRecord } & BodyLookup) {
   const thinking = record.blocks.filter((block) => block.type === "thinking")
   const texts = record.blocks.filter((block) => block.type === "text")
   const images = record.blocks.filter((block) => block.type === "image")
@@ -104,7 +219,14 @@ function MessageCard({ record }: { record: TranscriptRecord }) {
 
       {thinking.map((block, index) =>
         block.type === "thinking" ? (
-          <ThinkingDisclosure key={index} text={block.thinking} truncated={block.truncated} />
+          <ThinkingDisclosure
+            key={index}
+            text={block.thinking}
+            truncated={block.truncated}
+            entryId={record.entryId}
+            bodies={bodies}
+            onFetchBody={onFetchBody}
+          />
         ) : null,
       )}
 
@@ -113,11 +235,21 @@ function MessageCard({ record }: { record: TranscriptRecord }) {
       </div>
 
       {images.map((block, index) =>
-        block.type === "image" ? <ImageCard key={index} block={block} /> : null,
+        block.type === "image" ? (
+          <ImageCard key={index} block={block} bodies={bodies} onFetchBody={onFetchBody} />
+        ) : null,
       )}
 
       {toolResults.map((block, index) =>
-        block.type === "toolResult" ? <ToolResultCard key={index} block={block} /> : null,
+        block.type === "toolResult" ? (
+          <ToolResultCard
+            key={index}
+            block={block}
+            entryId={record.entryId}
+            bodies={bodies}
+            onFetchBody={onFetchBody}
+          />
+        ) : null,
       )}
     </article>
   )
@@ -189,8 +321,8 @@ function StreamingCard({ stream }: { stream: StreamingTurn }) {
   )
 }
 
-function Item({ item }: { item: TranscriptItem }) {
-  if (item.kind === "message") return <MessageCard record={item.record} />
+function Item({ item, bodies, onFetchBody }: { item: TranscriptItem } & BodyLookup) {
+  if (item.kind === "message") return <MessageCard record={item.record} bodies={bodies} onFetchBody={onFetchBody} />
   if (item.kind === "tool") return <ToolCard item={item} />
   return <CompactionNotice item={item} />
 }
@@ -199,18 +331,53 @@ export interface TranscriptPaneProps {
   instance: InstanceView
   transcript: TranscriptState
   onClose(): void
+  /** Page the next slab of older history in. */
+  onLoadOlder?(): void
+  /** Fetch a capped body by entry id. */
+  onFetchBody?(entryId: string, part: HistoryBlobPart): void
 }
 
 /** The transcript is a bounded scrollport with a floor: #12's layout rules. */
-export function TranscriptPane({ instance, transcript, onClose }: TranscriptPaneProps) {
+export function TranscriptPane({ instance, transcript, onClose, onLoadOlder, onFetchBody }: TranscriptPaneProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
+  const stickToBottom = useRef(true)
+  const previous = useRef<{ firstId?: string; lastId?: string; scrollHeight: number; scrollTop: number }>({
+    scrollHeight: 0,
+    scrollTop: 0,
+  })
 
-  useEffect(() => {
-    const element = scrollRef.current
-    if (element) element.scrollTop = element.scrollHeight
-  }, [transcript.items.length, transcript.streaming])
-
+  const history = transcript.history
   const empty = transcript.items.length === 0 && !transcript.streaming
+
+  // A page lands above what is drawn: hold the reader's place instead of
+  // jumping, and follow the tail only while they are at the bottom of it.
+  useLayoutEffect(() => {
+    const element = scrollRef.current
+    if (!element) return
+
+    const firstId = transcript.items[0]?.id
+    const lastId = transcript.items[transcript.items.length - 1]?.id
+    const anchor = previous.current
+
+    if (anchor.firstId !== undefined && firstId !== anchor.firstId) {
+      const addedAbove = element.scrollHeight - (anchor.scrollHeight - anchor.scrollTop)
+      element.scrollTop = Math.max(0, addedAbove)
+    } else if (stickToBottom.current && (lastId !== anchor.lastId || transcript.streaming)) {
+      element.scrollTop = element.scrollHeight
+    }
+
+    previous.current = { firstId, lastId, scrollHeight: element.scrollHeight, scrollTop: element.scrollTop }
+  }, [transcript.items, transcript.streaming])
+
+  const onScroll = () => {
+    const element = scrollRef.current
+    if (!element) return
+
+    const fromBottom = element.scrollHeight - element.scrollTop - element.clientHeight
+    stickToBottom.current = fromBottom < EDGE_PX
+
+    if (element.scrollTop < EDGE_PX && history?.hasOlder && !history.loading) onLoadOlder?.()
+  }
 
   return (
     <section className="pane" aria-label={`Transcript of ${instance.name}`}>
@@ -232,15 +399,35 @@ export function TranscriptPane({ instance, transcript, onClose }: TranscriptPane
         </div>
       </header>
 
-      <div className="transcript" ref={scrollRef}>
+      <div className="transcript" ref={scrollRef} onScroll={onScroll}>
         <div className="transcript-inner">
+          {history?.hasOlder ? (
+            <div className="history-more">
+              <button type="button" className="body-button" onClick={onLoadOlder} disabled={history.loading}>
+                {history.loading ? "Loading earlier messages…" : "Load earlier messages"}
+              </button>
+            </div>
+          ) : null}
+
+          {history?.notice ? (
+            <p className="history-notice" data-tone="error" role="status">
+              {history.notice}
+            </p>
+          ) : null}
+
+          {history && !history.complete && !history.notice ? (
+            <p className="history-notice" data-tone="info" role="status">
+              This is the tail of the conversation; earlier messages are fetched as you scroll up.
+            </p>
+          ) : null}
+
           {empty ? (
             <p className="transcript-empty">
               Waiting for the first message. Type in the terminal and it appears here.
             </p>
           ) : null}
           {transcript.items.map((item) => (
-            <Item key={item.id} item={item} />
+            <Item key={item.id} item={item} bodies={transcript.bodies} onFetchBody={onFetchBody} />
           ))}
           {transcript.streaming ? <StreamingCard stream={transcript.streaming} /> : null}
         </div>

@@ -2,8 +2,11 @@ import {
   PROTOCOL_VERSION,
   encodeFrame,
   readFrame,
+  type Envelope,
+  type ExtensionFrame,
   type Heartbeat,
   type HelloExtension,
+  type HistoryReply,
   type InstanceUpdateRequest,
   type SessionEvent,
 } from "@piswitch/protocol"
@@ -18,6 +21,13 @@ export interface ExtensionConnectionOptions {
   hello: ExtensionHello
   heartbeatMs?: number
   onLog?: (message: string) => void
+  /**
+   * A request the server relayed onto this socket (`history.page`,
+   * `history.blob.get`). Answer it with `reply`.
+   */
+  onRequest?: (frame: Envelope) => void
+  /** The hello is on the wire, so the first frames may follow it. */
+  onOpen?: () => void
 }
 
 interface WebSocketWithHeaders {
@@ -69,6 +79,8 @@ export class ExtensionConnection {
       this.#heartbeat = setInterval(() => {
         if (socket.readyState === WebSocket.OPEN) socket.send(encodeFrame(heartbeat))
       }, interval)
+
+      this.#options.onOpen?.()
     }
 
     socket.onmessage = (event) => {
@@ -80,6 +92,10 @@ export class ExtensionConnection {
       }
       if (read.frame.type === "hello" && read.frame.ok === false) {
         this.#log(`server refused ${this.#options.hello.instanceId}: ${String(read.frame.code)}`)
+        return
+      }
+      if (read.frame.type === "history.page" || read.frame.type === "history.blob.get") {
+        this.#options.onRequest?.(read.frame)
       }
     }
 
@@ -111,8 +127,17 @@ export class ExtensionConnection {
    * frame is written without either; nothing is buffered while disconnected.
    */
   sendEvent(event: SessionEvent): void {
+    this.#send(event)
+  }
+
+  /** The answer to a relayed history request; the server stamps the instance id. */
+  reply(reply: HistoryReply): void {
+    this.#send(reply)
+  }
+
+  #send(frame: ExtensionFrame): void {
     if (!this.#socket || this.#socket.readyState !== WebSocket.OPEN) return
-    this.#socket.send(encodeFrame(event))
+    this.#socket.send(encodeFrame(frame))
   }
 
   /** Close cleanly, so the server skips stale and removes the instance now. */

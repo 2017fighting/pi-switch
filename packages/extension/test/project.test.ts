@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { RECORD_TEXT_CAP } from "@piswitch/protocol"
 import {
   projectDelta,
+  projectEntry,
   projectMessage,
   projectCompaction,
   projectQueue,
@@ -240,6 +241,71 @@ describe("tool activity", () => {
     expect(toolResultText({ content: "already a string" })).toBe("already a string")
     expect(toolResultText(undefined)).toBe("")
     expect(toolResultText({ unexpected: true })).toBe("")
+  })
+})
+
+describe("session entries become records", () => {
+  test("a message entry keeps its entry id, so the browser can page and fetch its body", () => {
+    const record = projectEntry({
+      type: "message",
+      id: "entry-7",
+      parentId: null,
+      timestamp: "2024-12-03T14:00:01.000Z",
+      message: { role: "user", content: "hello", timestamp: at },
+    })
+    expect(record).toEqual({
+      entryId: "entry-7",
+      kind: "message",
+      role: "user",
+      at,
+      blocks: [{ type: "text", text: "hello" }],
+    })
+  })
+
+  test("a custom message entry is a custom record, with its id", () => {
+    expect(
+      projectEntry({
+        type: "custom_message",
+        id: "entry-8",
+        parentId: "entry-7",
+        timestamp: "2024-12-03T14:00:02.000Z",
+        customType: "my-extension",
+        content: "injected context",
+        display: true,
+      }),
+    ).toMatchObject({ entryId: "entry-8", kind: "custom", role: "custom" })
+  })
+
+  test("a compaction entry is a capped summary with the entries it kept", () => {
+    const summary = "s".repeat(RECORD_TEXT_CAP + 1)
+    const record = projectEntry({
+      type: "compaction",
+      id: "entry-9",
+      parentId: "entry-8",
+      timestamp: "2024-12-03T14:10:00.000Z",
+      summary,
+      firstKeptEntryId: "entry-4",
+      tokensBefore: 50_000,
+    })
+    expect(record?.kind).toBe("compaction")
+    expect(record?.blocks).toEqual([{ type: "text", text: summary.slice(0, RECORD_TEXT_CAP) }])
+    expect(record?.meta).toEqual({ firstKeptEntryId: "entry-4", tokensBefore: 50_000 })
+  })
+
+  test("what the transcript never draws projects to nothing", () => {
+    for (const entry of [
+      { type: "message", id: "e1", parentId: null, message: { role: "system", content: "prompt" } },
+      { type: "custom", id: "e2", parentId: null, customType: "piswitch:origin", data: {} },
+      { type: "model_change", id: "e3", parentId: null, provider: "openai", modelId: "gpt-4o" },
+      { type: "thinking_level_change", id: "e4", parentId: null, thinkingLevel: "high" },
+      { type: "usage", id: "e5", parentId: null, kind: "cache_warm" },
+      { type: "label", id: "e6", parentId: null, targetId: "e1", label: "checkpoint" },
+      { type: "branch_summary", id: "e7", parentId: null, fromId: "e1", summary: "other path" },
+      { type: "context_edit", id: "e8", parentId: null, targetId: "e1", replacement: null },
+      { type: "session_info", id: "e9", parentId: null, name: "renamed" },
+    ]) {
+      expect(projectEntry(entry)).toBeUndefined()
+    }
   })
 })
 

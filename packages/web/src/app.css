@@ -605,6 +605,55 @@ html {
   color: var(--danger);
 }
 
+.image-entry img {
+  max-width: 100%;
+  border-radius: var(--radius-sm);
+}
+
+/* The affordance for a body the projection capped, fetched by entry id. */
+.body-button {
+  align-self: flex-start;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.body-button:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+
+.body-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.history-more {
+  display: flex;
+  justify-content: center;
+}
+
+/* Where the transcript stops being provable — the ring is a tail, or a page failed. */
+.history-notice {
+  margin: 0;
+  padding: 0.45rem 0.8rem;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-align: center;
+}
+
+.history-notice[data-tone="error"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .compaction-reason {
   font-family: var(--font-mono);
   color: var(--text-muted);

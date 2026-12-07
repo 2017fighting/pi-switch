@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import type { InstanceView, TranscriptRecord } from "@piswitch/protocol"
 import { renderToStaticMarkup } from "react-dom/server"
 import { TranscriptPane } from "../src/TranscriptPane"
-import { emptyTranscript, type TranscriptState } from "../src/transcript"
+import { bodyKey, emptyTranscript, type TranscriptState } from "../src/transcript"
 
 const instance: InstanceView = {
   instanceId: "instance-1",
@@ -25,7 +25,25 @@ const assistantRecord: TranscriptRecord = {
 }
 
 function render(transcript: TranscriptState): string {
-  return renderToStaticMarkup(<TranscriptPane instance={instance} transcript={transcript} onClose={() => {}} />)
+  return renderToStaticMarkup(
+    <TranscriptPane
+      instance={instance}
+      transcript={transcript}
+      onClose={() => {}}
+      onLoadOlder={() => {}}
+      onFetchBody={() => {}}
+    />,
+  )
+}
+
+const history = {
+  sessionId: "session-1",
+  leafId: "entry-3",
+  entryCount: 9,
+  complete: false,
+  oldestEntryId: "entry-1",
+  hasOlder: true,
+  loading: false,
 }
 
 describe("the transcript renders what the wire carries", () => {
@@ -100,5 +118,79 @@ describe("the transcript renders what the wire carries", () => {
 
   test("an instance with nothing yet says what to do", () => {
     expect(render(emptyTranscript)).toContain("Waiting for the first message")
+  })
+})
+
+describe("history in the pane", () => {
+  test("a tail of the conversation says so and offers the page behind it", () => {
+    const html = render({ ...emptyTranscript, history })
+    expect(html).toContain("tail of the conversation")
+    expect(html).toContain("Load earlier messages")
+  })
+
+  test("a complete snapshot asks for nothing older", () => {
+    const html = render({ ...emptyTranscript, history: { ...history, complete: true, hasOlder: false } })
+    expect(html).not.toContain("Load earlier messages")
+    expect(html).not.toContain("tail of the conversation")
+  })
+
+  test("a page in flight says it is loading instead of silently doing nothing", () => {
+    expect(render({ ...emptyTranscript, history: { ...history, loading: true } })).toContain(
+      "Loading earlier messages",
+    )
+  })
+
+  test("when continuity cannot be proven the reader is told why", () => {
+    const html = render({
+      ...emptyTranscript,
+      history: { ...history, notice: "Earlier messages could not be loaded: the session has moved on." },
+    })
+    expect(html).toContain('class="history-notice" data-tone="error"')
+    expect(html).toContain("moved on")
+  })
+
+  test("a capped tool result offers its full body, and shows it once it arrives", () => {
+    const record: TranscriptRecord = {
+      entryId: "entry-5",
+      kind: "message",
+      role: "toolResult",
+      toolName: "bash",
+      at: 1,
+      blocks: [
+        { type: "toolResult", toolCallId: "call-1", toolName: "bash", text: "head of it", isError: false, truncated: true },
+      ],
+    }
+    const capped = render({ ...emptyTranscript, items: [{ id: "entry-5", kind: "message", record }] })
+    expect(capped).toContain("Load full output")
+
+    const expanded = render({
+      ...emptyTranscript,
+      items: [{ id: "entry-5", kind: "message", record }],
+      bodies: { [bodyKey("entry-5", "toolResult")]: { state: "ready", text: "the rest of it" } },
+    })
+    expect(expanded).toContain("the rest of it")
+    expect(expanded).not.toContain("Load full output")
+  })
+
+  test("image bytes are rendered when they arrive, not before", () => {
+    const record: TranscriptRecord = {
+      entryId: "entry-6",
+      kind: "message",
+      role: "user",
+      at: 1,
+      blocks: [{ type: "image", ref: "entry-6", mimeType: "image/png" }],
+    }
+    expect(render({ ...emptyTranscript, items: [{ id: "entry-6", kind: "message", record }] })).toContain(
+      "Load full image",
+    )
+
+    const loaded = render({
+      ...emptyTranscript,
+      items: [{ id: "entry-6", kind: "message", record }],
+      bodies: {
+        [bodyKey("entry-6", "image")]: { state: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+      },
+    })
+    expect(loaded).toContain("data:image/png;base64,iVBORw0KGgo=")
   })
 })

@@ -238,6 +238,58 @@ export function projectMessage(
   return undefined
 }
 
+/**
+ * One pi session entry, as pi's `SessionManager` reads it back out of the tree.
+ * Structural, not imported: the projection stays drivable from a scripted
+ * session in tests, the same way the stream projection is.
+ */
+export interface SessionEntryLike {
+  type: string
+  id: string
+  parentId: string | null
+  timestamp?: string
+  message?: MessageLike
+  content?: string | readonly MessageBlock[]
+  summary?: string
+  firstKeptEntryId?: string
+  tokensBefore?: number
+}
+
+/**
+ * One session entry becomes one record, or nothing when the transcript does not
+ * draw it: pi's system prompt, usage, labels, model and thinking-level changes,
+ * context edits, branch summaries and extension state (including our own origin
+ * marker) never appear in the transcript.
+ *
+ * Unlike a live append, a paged entry carries its id from the start, so the
+ * browser can page from it and fetch the bodies the projection caps.
+ */
+export function projectEntry(entry: SessionEntryLike): TranscriptRecord | undefined {
+  const at = entry.timestamp ? Date.parse(entry.timestamp) : Date.now()
+
+  if (entry.type === "message") {
+    return entry.message ? projectMessage(entry.message, at, { entryId: entry.id }) : undefined
+  }
+
+  if (entry.type === "custom_message") {
+    return projectMessage({ role: "custom", content: entry.content, timestamp: at }, at, {
+      entryId: entry.id,
+    })
+  }
+
+  if (entry.type === "compaction") {
+    return {
+      entryId: entry.id,
+      kind: "compaction",
+      at,
+      blocks: [{ type: "text", text: capText(entry.summary ?? "").text }],
+      meta: { firstKeptEntryId: entry.firstKeptEntryId, tokensBefore: entry.tokensBefore },
+    }
+  }
+
+  return undefined
+}
+
 /** An image block names the body #16 fetches; without an entry id there is no ref yet. */
 function namedImages(blocks: RecordBlock[], entryId: string | undefined): RecordBlock[] {
   if (!entryId) return blocks
