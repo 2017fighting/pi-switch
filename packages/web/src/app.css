@@ -991,3 +991,72 @@ html {
   color: var(--text-secondary);
   font-size: var(--text-sm);
 }
+
+/* Configuration panel (#25): beside the transcript, never over it. */
+.config-panel {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  font-size: var(--text-sm);
+}
+
+.config-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 1rem;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-secondary);
+  list-style: none;
+}
+
+.config-summary::-webkit-details-marker {
+  display: none;
+}
+
+.config-body {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0 1rem 0.9rem;
+}
+
+.config-field {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.config-field > span:first-child {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.config-inline {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.config-inline input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.config-hint {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
+.config-settings {
+  margin: 0;
+  max-height: 14rem;
+  overflow: auto;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}

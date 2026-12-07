@@ -14,6 +14,7 @@ import {
   type InstanceSnapshot,
   type InstanceView,
   type ResAbort,
+  type ResConfig,
   type ResError,
   type ResPrompt,
   type ResSession,
@@ -27,6 +28,8 @@ import {
 import { useEffect, useRef, useState } from "react"
 import type { ComposerNotice } from "./ComposerView"
 import { LifecycleSheet } from "./LifecycleView"
+import { ConfigPanel } from "./ConfigPanel"
+import { applyConfigResult, type ConfigState } from "./config"
 import { abortRequest, commandErrorLabel, dispositionLabel, promptRequest, type ComposerAction } from "./composer"
 import {
   applyCompletionList,
@@ -107,6 +110,7 @@ export function App() {
   const [treeNotice, setTreeNotice] = useState<string | undefined>(undefined)
   /** The bounded lists each instance pushed, dropped when it leaves. */
   const [completions, setCompletions] = useState<Record<string, InstanceCompletion>>({})
+  const [configs, setConfigs] = useState<Record<string, ConfigState>>({})
   /** The last `@` walk per instance, with the prefix it answered. */
   const [fileCompletions, setFileCompletions] = useState<Record<string, FileCompletion>>({})
   const socketRef = useRef<WebSocket | undefined>(undefined)
@@ -302,6 +306,15 @@ export function App() {
         return
       }
 
+      if (frame.type === "res.config") {
+        const result = frame as unknown as ResConfig
+        setConfigs((current) => ({
+          ...current,
+          [result.instanceId]: applyConfigResult(current[result.instanceId] ?? {}, result),
+        }))
+        return
+      }
+
       if (frame.type === "res.session_list") {
         fillPicker(String(frame.requestId), { sessions: (frame as unknown as ResSessionList).sessions })
         return
@@ -488,6 +501,23 @@ export function App() {
               onLoadOlder={() => loadOlder(instance.instanceId)}
               onFetchBody={(entryId, part) => fetchBody(instance.instanceId, entryId, part)}
               onCommand={(action) => openLifecycle(instance.instanceId, action)}
+            />
+            <ConfigPanel
+              instance={instance}
+              completion={completions[instance.instanceId]}
+              state={configs[instance.instanceId]}
+              onRun={(action, extra) => {
+                const requestId = crypto.randomUUID()
+                send({
+                  v: 1,
+                  type: "cmd.config",
+                  instanceId: instance.instanceId,
+                  requestId,
+                  action,
+                  ...(extra.value !== undefined ? { value: extra.value } : {}),
+                  ...(extra.instructions !== undefined ? { instructions: extra.instructions } : {}),
+                })
+              }}
             />
             <LifecycleSheet
               sheet={sheet}

@@ -86,7 +86,7 @@ export class ConfigBridge {
           return
         }
         case "name": {
-          const name = required(command.value, "name").trim()
+          const name = command.value?.trim() ?? ""
           if (!name) {
             this.#reply(command, { error: "name_required" })
             return
