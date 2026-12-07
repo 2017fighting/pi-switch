@@ -80,8 +80,6 @@ export default function piSwitch(pi: ExtensionAPI) {
   let sessionContext: ExtensionContext | undefined
   /** The terminal footer the presence line is drawn in, while a session is bound. */
   let presenceUi: StatusSink | undefined
-  /** The last count the server sent, replayed to a bridge built after it arrived. */
-  let remoteClients = 0
 
   // Registered once per load, because pi hands session control to a command
   // handler only: the browser's lifecycle actions are parked in the relay and
@@ -99,7 +97,6 @@ export default function piSwitch(pi: ExtensionAPI) {
     // still says on its way out.
     if (presenceUi) showPresence(presenceUi, 0)
     presenceUi = undefined
-    remoteClients = 0
     interactions?.handleSessionShutdown()
     connection?.close(reason)
     connection = undefined
@@ -190,7 +187,6 @@ export default function piSwitch(pi: ExtensionAPI) {
         completion?.push()
       },
       onPresence: (count) => {
-        remoteClients = count
         interactions?.handlePresence(count)
         if (presenceUi) showPresence(presenceUi, count)
       },
@@ -254,9 +250,6 @@ export default function piSwitch(pi: ExtensionAPI) {
       send: (frame) => established.sendFrame(frame),
     })
     interactions.handleSessionStart()
-    // A presence frame can arrive before the bridge exists; a plugin loaded at
-    // that moment still has to see the count the server has already sent.
-    interactions.handlePresence(remoteClients)
     lifecycle = new LifecycleBridge({
       target: {
         // Session control exists on pi's command context only; the relay parks
