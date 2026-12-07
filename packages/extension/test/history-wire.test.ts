@@ -122,7 +122,7 @@ async function wire(session: SessionReader): Promise<{ ask: (frame: Envelope) =>
       name: "refactor-wire",
     },
     onOpen: () => established.sendEvent(headEvent(session)),
-    onRequest: (frame) => bridge.handle(frame),
+    onRequest: (frame) => bridge.handleFrame(frame),
   })
   connection = established
   established.start()

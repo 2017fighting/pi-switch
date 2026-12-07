@@ -148,11 +148,11 @@ describe("the pushed lists", () => {
 
   test("a relayed list request re-reads pi and pushes again", () => {
     const harness = createHarness()
-    expect(harness.bridge.handle({ v: 1, type: "completion.list" })).toBe(true)
+    expect(harness.bridge.handleFrame({ v: 1, type: "completion.list" })).toBe(true)
     expect(harness.frames).toHaveLength(1)
 
     harness.setCommands([])
-    expect(harness.bridge.handle({ v: 1, type: "completion.list" })).toBe(true)
+    expect(harness.bridge.handleFrame({ v: 1, type: "completion.list" })).toBe(true)
     const commands = harness.listEvent().commands as CompletionCommand[]
     expect(commands).toEqual([...BUILTIN_COMMANDS])
   })
@@ -166,7 +166,7 @@ describe("the `@` query", () => {
     ]
     const harness = createHarness({ items, truncated: true })
 
-    expect(harness.bridge.handle({ v: 1, type: "completion.query", requestId: "q1", prefix: "src/ma" })).toBe(true)
+    expect(harness.bridge.handleFrame({ v: 1, type: "completion.query", requestId: "q1", prefix: "src/ma" })).toBe(true)
     await Promise.resolve()
 
     expect(harness.walks).toEqual([{ cwd: "/home/dev/project", prefix: "src/ma" }])
@@ -177,7 +177,7 @@ describe("the `@` query", () => {
 
   test("a frame the completion bridge does not own is left to the history bridge", () => {
     const harness = createHarness()
-    expect(harness.bridge.handle({ v: 1, type: "history.page" })).toBe(false)
+    expect(harness.bridge.handleFrame({ v: 1, type: "history.page" })).toBe(false)
     expect(harness.frames).toEqual([])
   })
 })

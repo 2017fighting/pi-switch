@@ -293,7 +293,7 @@ export class CompletionBridge {
   }
 
   /** Answer one relayed completion request. False when it is not one this bridge owns. */
-  handle(frame: Envelope): boolean {
+  handleFrame(frame: Envelope): boolean {
     if (frame.type === "completion.list") {
       if (!checkRead(completionListRelaySchema, frame)) return false
       this.push()

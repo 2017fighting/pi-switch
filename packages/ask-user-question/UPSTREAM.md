@@ -40,6 +40,11 @@ Everything the fork does not own, so upstream fixes stay portable:
 - the `rpiv:*` event contract (`events.ts`), unchanged: existing listeners keep
   working, and the SDK path is additive next to it
 
+Formatting is also kept verbatim — tabs, semicolons, explicit `.ts` import
+specifiers and the flat layout — so a cherry-picked upstream fix applies without
+a whitespace war. It reads differently from the rest of the monorepo on purpose;
+do not reformat this package to match.
+
 Inherited identifiers are deliberately unchanged so an existing install keeps its
 settings and its listeners: the config directory `rpiv-ask-user-question`, the
 i18n namespace, the `rpiv:*` channels, and the `Symbol.for` registry key hosts

@@ -80,7 +80,7 @@ function blobRequest(fields: Record<string, unknown>): Envelope {
 describe("paging the active branch", () => {
   test("with no cursor it answers the tail, and says there is more behind it", () => {
     const { bridge, replies } = bridgeFor(scriptedSession(conversation(40)))
-    expect(bridge.handle(pageRequest())).toBe(true)
+    expect(bridge.handleFrame(pageRequest())).toBe(true)
 
     expect(replies).toHaveLength(1)
     const reply = replies[0]
@@ -96,7 +96,7 @@ describe("paging the active branch", () => {
 
   test("a short session is one whole page", () => {
     const { bridge, replies } = bridgeFor(scriptedSession(conversation(3)))
-    bridge.handle(pageRequest())
+    bridge.handleFrame(pageRequest())
     const reply = replies[0]
     if (reply.type !== "history.page" || !("records" in reply)) throw new Error("expected a page")
     expect(reply.records).toHaveLength(6)
@@ -106,7 +106,7 @@ describe("paging the active branch", () => {
 
   test("beforeEntryId pages backward, exclusive of the cursor, oldest record first", () => {
     const { bridge, replies } = bridgeFor(scriptedSession(conversation(40)))
-    bridge.handle(pageRequest({ beforeEntryId: "a30" }))
+    bridge.handleFrame(pageRequest({ beforeEntryId: "a30" }))
 
     const reply = replies[0]
     if (reply.type !== "history.page" || !("records" in reply)) throw new Error("expected a page")
@@ -116,7 +116,7 @@ describe("paging the active branch", () => {
     expect(reply.hasOlder).toBe(true)
 
     const next = bridgeFor(scriptedSession(conversation(40)))
-    next.bridge.handle(pageRequest({ beforeEntryId: "u1" }))
+    next.bridge.handleFrame(pageRequest({ beforeEntryId: "u1" }))
     const first = next.replies[0]
     if (first.type !== "history.page" || !("records" in first)) throw new Error("expected a page")
     expect(first.records.map((record) => record.entryId)).toEqual(["u0", "a0"])
@@ -125,7 +125,7 @@ describe("paging the active branch", () => {
 
   test("afterEntryId pages forward, so a browser can catch up", () => {
     const { bridge, replies } = bridgeFor(scriptedSession(conversation(3)))
-    bridge.handle(pageRequest({ afterEntryId: "a0" }))
+    bridge.handleFrame(pageRequest({ afterEntryId: "a0" }))
 
     const reply = replies[0]
     if (reply.type !== "history.page" || !("records" in reply)) throw new Error("expected a page")
@@ -135,7 +135,7 @@ describe("paging the active branch", () => {
 
   test("a cursor the branch does not hold is an explicit unknown_cursor, never the newest page", () => {
     const { bridge, replies } = bridgeFor(scriptedSession(conversation(3)))
-    bridge.handle(pageRequest({ beforeEntryId: "entry-never-existed" }))
+    bridge.handleFrame(pageRequest({ beforeEntryId: "entry-never-existed" }))
 
     expect(replies).toHaveLength(1)
     expect(replies[0]).toMatchObject({ type: "history.page", requestId: "req-1", ok: false, code: "unknown_cursor" })
@@ -143,7 +143,7 @@ describe("paging the active branch", () => {
 
   test("the count stops a page before the byte budget does", () => {
     const { bridge, replies } = bridgeFor(scriptedSession(conversation(10)))
-    bridge.handle(pageRequest({ limit: 3 }))
+    bridge.handleFrame(pageRequest({ limit: 3 }))
 
     const reply = replies[0]
     if (reply.type !== "history.page" || !("records" in reply)) throw new Error("expected a page")
@@ -164,7 +164,7 @@ describe("paging the active branch", () => {
       )
     }
     const { bridge, replies } = bridgeFor(scriptedSession(entries))
-    bridge.handle(pageRequest({ maxBytes: 5000 }))
+    bridge.handleFrame(pageRequest({ maxBytes: 5000 }))
 
     const reply = replies[0]
     if (reply.type !== "history.page" || !("records" in reply)) throw new Error("expected a page")
@@ -180,7 +180,7 @@ describe("paging the active branch", () => {
       messageEntry("u1", "u0", { role: "user", content: "y".repeat(RECORD_TEXT_CAP), timestamp: 2 }),
     ]
     const { bridge, replies } = bridgeFor(scriptedSession(entries))
-    bridge.handle(pageRequest({ maxBytes: 100 }))
+    bridge.handleFrame(pageRequest({ maxBytes: 100 }))
 
     const reply = replies[0]
     if (reply.type !== "history.page" || !("records" in reply)) throw new Error("expected a page")
@@ -195,7 +195,7 @@ describe("paging the active branch", () => {
       messageEntry("a0", "m1", { role: "assistant", content: [{ type: "text", text: "hello" }], timestamp: 2 }),
     ]
     const { bridge, replies } = bridgeFor(scriptedSession(entries))
-    bridge.handle(pageRequest({ beforeEntryId: "a0" }))
+    bridge.handleFrame(pageRequest({ beforeEntryId: "a0" }))
 
     const reply = replies[0]
     if (reply.type !== "history.page" || !("records" in reply)) throw new Error("expected a page")
@@ -210,7 +210,7 @@ describe("paging the active branch", () => {
       { type: "custom", id: "o1", parentId: "u1", timestamp: at, customType: "piswitch:origin", data: { requestId: "r1", origin: "web", entryId: "u1" } },
     ]
     const { bridge, replies } = bridgeFor(scriptedSession(entries))
-    bridge.handle(pageRequest())
+    bridge.handleFrame(pageRequest())
 
     const reply = replies[0]
     if (reply.type !== "history.page" || !("records" in reply)) throw new Error("expected a page")
@@ -229,7 +229,7 @@ describe("paging the active branch", () => {
       { type: "custom", id: "o0", parentId: "a0", timestamp: at, customType: "piswitch:origin", data: { requestId: "r1", origin: "web", entryId: "u0" } },
     ]
     const { bridge, replies } = bridgeFor(scriptedSession(entries))
-    bridge.handle(pageRequest({ beforeEntryId: "o0" }))
+    bridge.handleFrame(pageRequest({ beforeEntryId: "o0" }))
 
     const reply = replies[0]
     if (reply.type !== "history.page" || !("records" in reply)) throw new Error("expected a page")
@@ -241,14 +241,14 @@ describe("paging the active branch", () => {
 
   test("a request for some other family is not answered", () => {
     const { bridge, replies } = bridgeFor(scriptedSession(conversation(1)))
-    expect(bridge.handle({ v: 1, type: "session.run", phase: "start" })).toBe(false)
+    expect(bridge.handleFrame({ v: 1, type: "session.run", phase: "start" })).toBe(false)
     expect(replies).toEqual([])
   })
 
   test("a malformed page request is not answered", () => {
     const { bridge, replies } = bridgeFor(scriptedSession(conversation(1)))
-    expect(bridge.handle(pageRequest({ limit: 0 }))).toBe(false)
-    expect(bridge.handle(pageRequest({ branch: "all" }))).toBe(false)
+    expect(bridge.handleFrame(pageRequest({ limit: 0 }))).toBe(false)
+    expect(bridge.handleFrame(pageRequest({ branch: "all" }))).toBe(false)
     expect(replies).toEqual([])
   })
 })
@@ -267,7 +267,7 @@ describe("bodies fetched on demand", () => {
       }),
     ]
     const { bridge, replies } = bridgeFor(scriptedSession(entries))
-    expect(bridge.handle(blobRequest({ entryId: "a0", part: "thinking" }))).toBe(true)
+    expect(bridge.handleFrame(blobRequest({ entryId: "a0", part: "thinking" }))).toBe(true)
 
     expect(replies[0]).toMatchObject({ type: "history.blob.get", ok: true, entryId: "a0", part: "thinking" })
     if (replies[0].type === "history.blob.get" && "text" in replies[0]) {
@@ -288,7 +288,7 @@ describe("bodies fetched on demand", () => {
       }),
     ]
     const { bridge, replies } = bridgeFor(scriptedSession(entries))
-    bridge.handle(blobRequest({ entryId: "r0", part: "toolResult" }))
+    bridge.handleFrame(blobRequest({ entryId: "r0", part: "toolResult" }))
 
     expect(checkWrite(historyBlobReplySchema, replies[0])).toBe(true)
     if (replies[0].type === "history.blob.get" && "text" in replies[0]) {
@@ -308,7 +308,7 @@ describe("bodies fetched on demand", () => {
       }),
     ]
     const { bridge, replies } = bridgeFor(scriptedSession(entries))
-    bridge.handle(blobRequest({ entryId: "i0", part: "image" }))
+    bridge.handleFrame(blobRequest({ entryId: "i0", part: "image" }))
 
     expect(replies[0]).toMatchObject({ ok: true, entryId: "i0", part: "image", data: "iVBORw0KGgo=", mimeType: "image/png" })
   })
@@ -316,8 +316,8 @@ describe("bodies fetched on demand", () => {
   test("an entry with no body of the part asked for is an explicit not_found", () => {
     const entries = [messageEntry("u0", null, { role: "user", content: "just text", timestamp: 1 })]
     const { bridge, replies } = bridgeFor(scriptedSession(entries))
-    bridge.handle(blobRequest({ entryId: "u0", part: "thinking" }))
-    bridge.handle(blobRequest({ entryId: "missing", part: "toolResult" }))
+    bridge.handleFrame(blobRequest({ entryId: "u0", part: "thinking" }))
+    bridge.handleFrame(blobRequest({ entryId: "missing", part: "toolResult" }))
 
     expect(replies).toEqual([
       { v: 1, type: "history.blob.get", requestId: "req-2", ok: false, code: "not_found" },
@@ -327,8 +327,8 @@ describe("bodies fetched on demand", () => {
 
   test("no session to read leaves the request unanswered rather than inventing one", () => {
     const { bridge, replies } = bridgeFor(undefined)
-    expect(bridge.handle(pageRequest())).toBe(true)
-    expect(bridge.handle(blobRequest({ entryId: "u0", part: "thinking" }))).toBe(true)
+    expect(bridge.handleFrame(pageRequest())).toBe(true)
+    expect(bridge.handleFrame(blobRequest({ entryId: "u0", part: "thinking" }))).toBe(true)
     expect(replies).toEqual([])
   })
 })

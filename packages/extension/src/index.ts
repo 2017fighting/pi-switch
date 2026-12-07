@@ -222,8 +222,8 @@ export default function piSwitch(pi: ExtensionAPI) {
           interactions?.handleListPending(frame, String(frame.requestId))
           return
         }
-        if (completion?.handle(frame)) return
-        history?.handle(frame)
+        if (completion?.handleFrame(frame)) return
+        history?.handleFrame(frame)
       },
     })
     try {

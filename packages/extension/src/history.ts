@@ -181,7 +181,7 @@ export class HistoryBridge {
   }
 
   /** Answer one relayed request. False when it is not a history request this bridge owns. */
-  handle(frame: Envelope): boolean {
+  handleFrame(frame: Envelope): boolean {
     if (frame.type === "history.page") {
       if (!checkRead(historyPageRequestSchema, frame)) return false
       this.#page(frame as unknown as HistoryPageRequest)
