@@ -1,0 +1,55 @@
+{
+  "name": "@piswitch/ask-user-question",
+  "version": "3.0.0",
+  "description": "Pi extension. A structured questionnaire the model can put to you when it would otherwise guess, answerable from the terminal or from the PiSwitch web client.",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./events": "./events.ts",
+    "./answer": "./answer.ts"
+  },
+  "license": "MIT",
+  "files": [
+    "answer.ts",
+    "answer-channel.ts",
+    "ask-user-question.ts",
+    "config.ts",
+    "events.ts",
+    "index.ts",
+    "presentation.ts",
+    "reconcile.ts",
+    "remote-answer.ts",
+    "rpc-fallback.ts",
+    "LICENSE",
+    "locales/",
+    "docs/",
+    "README.md",
+    "state/",
+    "tool/",
+    "view/"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "dependencies": {
+    "@juicesharp/rpiv-config": "^2.16.0",
+    "@piswitch/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@piswitch/extension": "workspace:*",
+    "@piswitch/server": "workspace:*"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "@juicesharp/rpiv-i18n": "*",
+    "typebox": "*"
+  },
+  "peerDependenciesMeta": {
+    "@juicesharp/rpiv-i18n": {
+      "optional": true
+    }
+  }
+}
