@@ -5,6 +5,7 @@ import {
   type Heartbeat,
   type HelloExtension,
   type InstanceUpdateRequest,
+  type SessionEvent,
 } from "@piswitch/protocol"
 
 export const HEARTBEAT_INTERVAL_MS = 10_000
@@ -103,6 +104,15 @@ export class ExtensionConnection {
       name,
     }
     this.#socket.send(encodeFrame(frame))
+  }
+
+  /**
+   * A projected pi event. The server stamps the instance id and a seq, so the
+   * frame is written without either; nothing is buffered while disconnected.
+   */
+  sendEvent(event: SessionEvent): void {
+    if (!this.#socket || this.#socket.readyState !== WebSocket.OPEN) return
+    this.#socket.send(encodeFrame(event))
   }
 
   /** Close cleanly, so the server skips stale and removes the instance now. */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { applyFrame, emptyTree, instanceCount, type TreeState } from "../src/tree"
+import { applyFrame, emptyTree, findInstance, instanceCount, type TreeState } from "../src/tree"
 
 const machine = { id: "machine-1", name: "workstation" }
 const cwd = { path: "/home/dev/project", label: "~/project" }
@@ -72,6 +72,17 @@ describe("web tree reducer", () => {
       reason: "socket_closed",
     })
     expect(state.machines).toEqual([])
+  })
+
+  test("the selected instance is read back live, so a rename follows it", () => {
+    const state = applyFrame(snapshot(), {
+      v: 1,
+      type: "instance.updated",
+      seq: 6,
+      instance: { ...instance, name: "renamed-at-terminal" },
+    })
+    expect(findInstance(state, "instance-1")?.name).toBe("renamed-at-terminal")
+    expect(findInstance(state, "instance-2")).toBeUndefined()
   })
 
   test("an unknown frame leaves the tree untouched", () => {

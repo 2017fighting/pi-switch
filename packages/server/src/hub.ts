@@ -7,6 +7,8 @@ import type {
   InstanceView,
   Machine,
   ServerFrame,
+  SessionEvent,
+  SessionFrame,
   TreeCwd,
   TreeMachine,
   TreeSnapshot,
@@ -47,6 +49,11 @@ export interface Hub {
   subscribe(client: HubClient): () => void
   /** Fan a delta out to every subscribed web client. */
   broadcast(frame: ServerFrame): void
+  /**
+   * Fan one projected session event out, stamping the instance it belongs to and
+   * the next seq. False when the instance is no longer known.
+   */
+  publish(instanceId: string, event: SessionEvent): boolean
   instanceCount(): number
   dispose(): void
 }
@@ -236,6 +243,15 @@ export function createHub(options: HubOptions = {}): Hub {
     return true
   }
 
+  function publish(instanceId: string, event: SessionEvent) {
+    const instance = instances.get(instanceId)
+    if (!instance) return false
+
+    const frame: SessionFrame = { ...event, seq: nextSeq(), instanceId }
+    broadcast(frame)
+    return true
+  }
+
   function list(): TreeSnapshot {
     const machines = new Map<
       string,
@@ -306,6 +322,7 @@ export function createHub(options: HubOptions = {}): Hub {
     list,
     subscribe,
     broadcast,
+    publish,
     instanceCount: () => instances.size,
     dispose,
   }
