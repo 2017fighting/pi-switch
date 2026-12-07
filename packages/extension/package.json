@@ -9,7 +9,8 @@
     ]
   },
   "dependencies": {
-    "@piswitch/protocol": "workspace:*"
+    "@piswitch/protocol": "workspace:*",
+    "@piswitch/sdk": "workspace:*"
   },
   "devDependencies": {
     "@piswitch/server": "workspace:*"

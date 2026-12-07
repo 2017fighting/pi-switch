@@ -12,6 +12,9 @@ import {
   type HistoryPageErrorFrame,
   type HistoryPageFrame,
   type InstanceSnapshot,
+  type InteractionClosedRecord,
+  type InteractionRequestRecord,
+  type InteractionResultRecord,
   type InstanceView,
   type ResAbort,
   type ResConfig,
@@ -27,6 +30,7 @@ import {
 } from "@piswitch/protocol"
 import { useEffect, useRef, useState } from "react"
 import type { ComposerNotice } from "./ComposerView"
+import { InteractionCards } from "./InteractionCard"
 import { LifecycleSheet } from "./LifecycleView"
 import { ConfigPanel } from "./ConfigPanel"
 import { applyConfigResult, type ConfigState } from "./config"
@@ -56,6 +60,21 @@ import {
   type LifecycleSheet as LifecycleSheetState,
 } from "./lifecycle"
 import { TranscriptPane } from "./TranscriptPane"
+import {
+  answerRequest,
+  applyClosed,
+  applyPending,
+  applyRelayError,
+  applyRequest,
+  applyResult,
+  cancelRequest,
+  emptyInteractions,
+  listPendingRequest,
+  markAttempt,
+  type InteractionCardState,
+  type InteractionOutcome,
+  type InteractionState,
+} from "./interactions"
 import { applyFrame, emptyTree, findInstance, instanceCount, type TreeState } from "./tree"
 import {
   applyBlob,
@@ -113,6 +132,8 @@ export function App() {
   const [configs, setConfigs] = useState<Record<string, ConfigState>>({})
   /** The last `@` walk per instance, with the prefix it answered. */
   const [fileCompletions, setFileCompletions] = useState<Record<string, FileCompletion>>({})
+  /** The open plugin interactions per instance, until the plugin closes each one. */
+  const [interactions, setInteractions] = useState<Record<string, InteractionState>>({})
   const socketRef = useRef<WebSocket | undefined>(undefined)
   const selectedRef = useRef<string | undefined>(undefined)
   const requestCounter = useRef(0)
@@ -125,6 +146,10 @@ export function App() {
   /** The instance the open sheet belongs to, so another instance's leave does not close it. */
   const sheetInstance = useRef<string | undefined>(undefined)
   const completionQueries = useRef(new Map<string, { instanceId: string; prefix: string }>())
+  /** Pending `listPending` asks, so the cache's answer lands on the right instance. */
+  const pendingQueries = useRef(new Map<string, string>())
+  /** Answers in flight, so a fast `instance_not_found` reaches the card that asked. */
+  const answerAttempts = useRef(new Map<string, string>())
 
   const send = (frame: ClientFrame) => {
     const socket = socketRef.current
@@ -136,6 +161,21 @@ export function App() {
       ...current,
       [instanceId]: apply(current[instanceId] ?? emptyTranscript),
     }))
+  }
+
+  const updateInteractions = (instanceId: string, apply: (state: InteractionState) => InteractionState) => {
+    setInteractions((current) => {
+      const before = current[instanceId] ?? emptyInteractions
+      const after = apply(before)
+      return after === before ? current : { ...current, [instanceId]: after }
+    })
+  }
+
+  /** Ask the instance what it still holds: the questions asked before this window connected. */
+  const requestPending = (instanceId: string) => {
+    const requestId = `pending-${(requestCounter.current += 1)}`
+    pendingQueries.current.set(requestId, instanceId)
+    send(listPendingRequest(instanceId, requestId))
   }
 
   /**
@@ -198,6 +238,8 @@ export function App() {
     // The lists are per instance (cwd, project packages, model), so switching
     // asks the machine for the selected one's.
     send(completionListRequest(instanceId))
+    // A question asked before this window attached is still open on the machine.
+    requestPending(instanceId)
     setTranscripts((current) => ({ ...current, [instanceId]: current[instanceId] ?? emptyTranscript }))
   }
 
@@ -263,6 +305,7 @@ export function App() {
       if (instanceId) {
         socket.send(encodeFrame({ v: 1, type: "history.subscribe", instanceId }))
         socket.send(encodeFrame(completionListRequest(instanceId)))
+        requestPending(instanceId)
       }
     }
 
@@ -271,6 +314,34 @@ export function App() {
       const read = readIncoming(event.data, assembler)
       if (read === null || !read.ok) return
       const frame = read.frame
+
+      // A plugin frame the server fanned out is stamped with its instance.
+      if (frame.type.startsWith("plugin.interaction.") && typeof frame.instanceId === "string") {
+        if (frame.type === "plugin.interaction.request") {
+          const request = frame.payload as InteractionRequestRecord
+          updateInteractions(frame.instanceId, (state) => applyRequest(state, request))
+        } else if (frame.type === "plugin.interaction.result") {
+          const result = frame.payload as InteractionResultRecord
+          if (typeof result.requestId === "string") answerAttempts.current.delete(result.requestId)
+          updateInteractions(frame.instanceId, (state) => applyResult(state, result))
+        } else if (frame.type === "plugin.interaction.closed") {
+          const closed = frame.payload as InteractionClosedRecord
+          updateInteractions(frame.instanceId, (state) => applyClosed(state, closed))
+        }
+        return
+      }
+
+      // The extension's answer to a `listPending` ask: it holds the open requests.
+      if (frame.type === "plugin.listPending") {
+        const instanceId = pendingQueries.current.get(String(frame.requestId))
+        if (!instanceId) return
+        pendingQueries.current.delete(String(frame.requestId))
+        if (frame.ok === false || !Array.isArray(frame.requests)) return
+        updateInteractions(instanceId, (state) =>
+          applyPending(state, frame.requests as InteractionRequestRecord[]),
+        )
+        return
+      }
 
       if (isResponseFrame(read.frame.type)) {
         if (read.frame.type === "res.prompt") {
@@ -287,6 +358,14 @@ export function App() {
           }))
         } else if (read.frame.type === "res.error") {
           const response = read.frame as unknown as ResError
+          const attemptInstance = answerAttempts.current.get(response.requestId)
+          if (attemptInstance) {
+            answerAttempts.current.delete(response.requestId)
+            updateInteractions(attemptInstance, (state) =>
+              applyRelayError(state, response.requestId, response.code),
+            )
+            return
+          }
           const action = pickerRequests.current.get(response.requestId)
           if (action) {
             pickerRequests.current.delete(response.requestId)
@@ -401,6 +480,16 @@ export function App() {
         setSelected((current) => (current === serverFrame.instanceId ? undefined : current))
         setCompletions((current) => forgetCompletion(current, serverFrame.instanceId))
         setFileCompletions((current) => forgetCompletion(current, serverFrame.instanceId))
+        setInteractions((current) => {
+          const { [serverFrame.instanceId]: _closed, ...rest } = current
+          return rest
+        })
+        for (const [requestId, instanceId] of pendingQueries.current) {
+          if (instanceId === serverFrame.instanceId) pendingQueries.current.delete(requestId)
+        }
+        for (const [requestId, instanceId] of answerAttempts.current) {
+          if (instanceId === serverFrame.instanceId) answerAttempts.current.delete(requestId)
+        }
         for (const [requestId, pending] of completionQueries.current) {
           if (pending.instanceId === serverFrame.instanceId) completionQueries.current.delete(requestId)
         }
@@ -466,6 +555,28 @@ export function App() {
     socket.send(encodeFrame(abortRequest(instance.instanceId, crypto.randomUUID())))
   }
 
+  /**
+   * One attempt from this window. The plugin owns first-answer-wins, but the
+   * card refuses a second submit while it waits, and the attempt id is kept so
+   * a fast `instance_not_found` can be shown on the card rather than nowhere.
+   */
+  const answerInteraction = (card: InteractionCardState, outcome: InteractionOutcome) => {
+    if (!instance) return
+    const instanceId = instance.instanceId
+    const requestId = crypto.randomUUID()
+    const before = interactions[instanceId] ?? emptyInteractions
+    const marked = markAttempt(before, card.request.interactionId, requestId)
+    if (marked === before) return
+
+    answerAttempts.current.set(requestId, instanceId)
+    setInteractions((current) => ({ ...current, [instanceId]: marked }))
+    send(
+      "cancel" in outcome
+        ? cancelRequest(instanceId, card.request.interactionId, requestId)
+        : answerRequest(instanceId, card.request.interactionId, requestId, outcome.answer),
+    )
+  }
+
   return (
     <div className="app">
       <header className="app-header">
@@ -518,6 +629,10 @@ export function App() {
                   ...(extra.instructions !== undefined ? { instructions: extra.instructions } : {}),
                 })
               }}
+            />
+            <InteractionCards
+              cards={interactions[instance.instanceId] ?? emptyInteractions}
+              onSubmit={answerInteraction}
             />
             <LifecycleSheet
               sheet={sheet}

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
-import { PROTOCOL_VERSION, type SessionSummary } from "@piswitch/protocol"
+import { PROTOCOL_VERSION, type Envelope, type SessionSummary } from "@piswitch/protocol"
 import { LIFECYCLE_COMMAND, createCommandContextRelay } from "./command-context"
 import { CommandBridge } from "./commands"
 import { ConfigBridge } from "./config-commands"
@@ -9,6 +9,7 @@ import { ExtensionConnection } from "./connection"
 import { configFile, loadOrCreateConfig, resolveToken } from "./config"
 import { HistoryBridge, committedEntryId, headEvent } from "./history"
 import { cwdDescriptor, defaultInstanceName } from "./identity"
+import { InteractionBridge } from "./interaction"
 import { LifecycleBridge, projectSessionTree, type SessionTreeNode } from "./lifecycle"
 import { SessionBridge } from "./session-bridge"
 
@@ -70,6 +71,7 @@ export default function piSwitch(pi: ExtensionAPI) {
   let bridge: SessionBridge | undefined
   let commands: CommandBridge | undefined
   let history: HistoryBridge | undefined
+  let interactions: InteractionBridge | undefined
   let lifecycle: LifecycleBridge | undefined
   let config: ConfigBridge | undefined
   let completion: CompletionBridge | undefined
@@ -88,11 +90,13 @@ export default function piSwitch(pi: ExtensionAPI) {
   })
 
   const closeConnection = (reason: string) => {
+    interactions?.handleSessionShutdown()
     connection?.close(reason)
     connection = undefined
     bridge = undefined
     commands = undefined
     history = undefined
+    interactions = undefined
     lifecycle = undefined
     completion = undefined
   }
@@ -168,11 +172,18 @@ export default function piSwitch(pi: ExtensionAPI) {
         void config?.handleFrame(frame)
       },
       onLog: note,
+      onPlugin: (frame: Envelope) => {
+        interactions?.handleAnswer(frame)
+      },
       onOpen: () => {
         announceHead(ctx)
         completion?.push()
       },
-      onRequest: (frame) => {
+      onRequest: (frame: Envelope) => {
+        if (frame.type === "plugin.listPending") {
+          interactions?.handleListPending(frame, String(frame.requestId))
+          return
+        }
         if (completion?.handle(frame)) return
         history?.handle(frame)
       },
@@ -222,6 +233,11 @@ export default function piSwitch(pi: ExtensionAPI) {
       },
       send: (frame) => established.sendFrame(frame),
     })
+    interactions = new InteractionBridge({
+      events: pi.events,
+      send: (frame) => established.sendFrame(frame),
+    })
+    interactions.handleSessionStart()
     lifecycle = new LifecycleBridge({
       target: {
         // Session control exists on pi's command context only; the relay parks
