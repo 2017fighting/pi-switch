@@ -25,6 +25,19 @@
         "typebox": "^1.0.0",
       },
     },
+    "packages/sdk": {
+      "name": "@piswitch/sdk",
+      "version": "0.0.0",
+      "dependencies": {
+        "@piswitch/protocol": "workspace:*",
+      },
+      "peerDependencies": {
+        "@earendil-works/pi-coding-agent": "*",
+      },
+      "optionalPeers": [
+        "@earendil-works/pi-coding-agent",
+      ],
+    },
     "packages/server": {
       "name": "@piswitch/server",
       "version": "0.0.0",
@@ -213,6 +226,8 @@
     "@piswitch/extension": ["@piswitch/extension@workspace:packages/extension"],
 
     "@piswitch/protocol": ["@piswitch/protocol@workspace:packages/protocol"],
+
+    "@piswitch/sdk": ["@piswitch/sdk@workspace:packages/sdk"],
 
     "@piswitch/server": ["@piswitch/server@workspace:packages/server"],
 
