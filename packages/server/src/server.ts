@@ -695,7 +695,10 @@ export function startServer(options: ServerOptions): RunningServer {
 
     if (frame.type === "instance.updated" && socket.data.role === "extension" && socket.data.instanceId) {
       if (checkRead(instanceUpdateRequestSchema, frame)) {
-        hub.rename(socket.data.instanceId, frame.name)
+        // A machine rename renames every instance the machine hosts; a session
+        // rename renames the one this socket is.
+        if (frame.machine) hub.renameMachine(socket.data.instanceId, frame.machine)
+        else hub.rename(socket.data.instanceId, frame.name)
       }
       return
     }

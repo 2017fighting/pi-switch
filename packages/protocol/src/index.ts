@@ -75,12 +75,18 @@ export const instanceJoinedSchema = Type.Object(
   { additionalProperties: false },
 )
 
+/**
+ * A repaint of one instance's tree entry. `machine` is present only when the
+ * machine's own name changed: the heading is drawn from the machine, and the
+ * instance view does not carry it.
+ */
 export const instanceUpdatedSchema = Type.Object(
   {
     v: Type.Literal(PROTOCOL_VERSION),
     type: Type.Literal("instance.updated"),
     seq: Type.Integer(),
     instance: instanceViewSchema,
+    machine: Type.Optional(machineSchema),
   },
   { additionalProperties: false },
 )
@@ -626,12 +632,17 @@ export const presenceEventSchema = Type.Object(
 /**
  * The extension-side rename announcement. The server fans the same type out to
  * web clients with an `instance` object instead of a bare `name`.
+ *
+ * `machine` is present when the rename is the machine's rather than the
+ * session's: it renames every instance the machine hosts, so the tree's machine
+ * heading follows the file the other pi processes on that machine re-read.
  */
 export const instanceUpdateRequestSchema = Type.Object(
   {
     v: Type.Literal(PROTOCOL_VERSION),
     type: Type.Literal("instance.updated"),
     name: Type.String(),
+    machine: Type.Optional(machineSchema),
   },
   { additionalProperties: false },
 )

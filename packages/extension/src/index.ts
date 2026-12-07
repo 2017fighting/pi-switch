@@ -1,17 +1,18 @@
 import { randomUUID } from "node:crypto"
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
-import { PROTOCOL_VERSION, type Envelope, type SessionSummary } from "@piswitch/protocol"
+import { PROTOCOL_VERSION, type Envelope, type Machine, type SessionSummary } from "@piswitch/protocol"
 import { LIFECYCLE_COMMAND, createCommandContextRelay } from "./command-context"
 import { CommandBridge } from "./commands"
 import { ConfigBridge } from "./config-commands"
 import { InfoBridge } from "./info"
 import { CompletionBridge, supportedThinkingLevels } from "./completion"
 import { ExtensionConnection } from "./connection"
-import { configFile, loadOrCreateConfig, resolveToken } from "./config"
+import { configFile, loadOrCreateConfig, readMachine, resolveToken, writeMachineName } from "./config"
 import { HistoryBridge, committedEntryId, headEvent } from "./history"
 import { cwdDescriptor, defaultInstanceName } from "./identity"
 import { InteractionBridge } from "./interaction"
 import { LifecycleBridge, projectSessionTree, type SessionTreeNode } from "./lifecycle"
+import { MACHINE_COMMAND, createMachineFollower, runMachineCommand } from "./machine"
 import { showPresence, type StatusSink } from "./presence"
 import { SessionBridge } from "./session-bridge"
 
@@ -94,6 +95,18 @@ export default function piSwitch(pi: ExtensionAPI) {
     handler: (_args, command) => commandContext.handle(command),
   })
 
+  // The machine name is shared state in the config file, so this command writes
+  // the file: every pi on the machine, this one included, re-reads it on its
+  // heartbeat and announces what it finds.
+  pi.registerCommand(MACHINE_COMMAND, {
+    description: "PiSwitch: rename this machine, for every pi on it",
+    handler: (args, ctx) =>
+      runMachineCommand(args, {
+        write: (name) => writeMachineName(name),
+        notify: (message) => ctx.ui.notify(message, "info"),
+      }),
+  })
+
   const closeConnection = (reason: string) => {
     // The binding is over: nothing is watching it any more, whatever the socket
     // still says on its way out.
@@ -166,6 +179,14 @@ export default function piSwitch(pi: ExtensionAPI) {
     const instanceId = randomUUID()
     const name = pi.getSessionName() ?? defaultInstanceName(ctx.cwd, ctx.model?.id)
 
+    // The machine name is read again on every heartbeat, so a rename written by
+    // another pi on this machine reaches this one — and its server — within one beat.
+    const follower = createMachineFollower({
+      initial: config.machine,
+      read: () => readMachine(),
+      announce: (announced) => connection?.renameMachine(announced),
+    })
+
     const established = new ExtensionConnection({
       server: config.server,
       token,
@@ -188,6 +209,9 @@ export default function piSwitch(pi: ExtensionAPI) {
       onOpen: () => {
         announceHead(ctx)
         completion?.push()
+      },
+      onHeartbeat: () => {
+        void follower.refresh()
       },
       onPresence: (count) => {
         interactions?.handlePresence(count)

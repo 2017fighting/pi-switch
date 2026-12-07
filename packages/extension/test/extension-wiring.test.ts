@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import piSwitch from "../src/index"
 import { LIFECYCLE_COMMAND } from "../src/command-context"
+import { MACHINE_COMMAND } from "../src/machine"
 
 interface FakePi {
   subscribed: string[]
@@ -80,6 +81,13 @@ describe("the lifecycle command pi has to hand session control through", () => {
 
   test("no other terminal command is registered for the browser's commands", () => {
     // The seven lifecycle actions are wire commands, never prompt text.
-    expect(fakePi().commands.map((command) => command.name)).toEqual([LIFECYCLE_COMMAND])
+    expect(fakePi().commands.map((command) => command.name)).toEqual([LIFECYCLE_COMMAND, MACHINE_COMMAND])
+  })
+
+  test("the machine's own rename is the one terminal command that is not a wire command", () => {
+    const machine = fakePi().commands.filter((command) => command.name === MACHINE_COMMAND)
+    expect(machine).toHaveLength(1)
+    expect(machine[0].description).toContain("machine")
+    expect(typeof machine[0].handler).toBe("function")
   })
 })

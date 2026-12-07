@@ -241,6 +241,31 @@ describe("server wire: the tree", () => {
     const updated = await browser.waitFor("instance.updated")
     expect(updated).toMatchObject({ instance: { instanceId: "instance-1", name: "renamed-at-terminal" } })
   })
+
+  withServer("a machine rename repaints every instance that machine hosts", {}, async (ctx) => {
+    const browser = await ctx.browser()
+    await browser.waitFor("tree.snapshot")
+    const first = await ctx.extension({ instanceId: "instance-1", name: "first" })
+    await ctx.extension({ instanceId: "instance-2", name: "second" })
+    await browser.waitFor("instance.joined")
+    await browser.waitFor("instance.joined")
+
+    // One terminal wrote the name every pi on the machine shares: the server
+    // renames both instances, not just the socket that said so.
+    first.send({ v: 1, type: "instance.updated", name: "first", machine: { id: "machine-1", name: "studio" } })
+
+    const repainted = [await browser.waitFor("instance.updated"), await browser.waitFor("instance.updated")]
+    const ids = repainted.map((frame) => (frame as { instance: { instanceId: string } }).instance.instanceId).sort()
+    expect(ids).toEqual(["instance-1", "instance-2"])
+    for (const frame of repainted) expect(frame).toMatchObject({ machine: { id: "machine-1", name: "studio" } })
+
+    // A reload paints the heading from the snapshot, so the new name is there too.
+    const fresh = await ctx.browser()
+    const snapshot = (await fresh.waitFor("tree.snapshot")) as unknown as {
+      machines: Array<{ machine: { id: string; name: string } }>
+    }
+    expect(snapshot.machines[0].machine).toEqual({ id: "machine-1", name: "studio" })
+  })
 })
 
 describe("server wire: liveness", () => {

@@ -1,16 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { Envelope } from "@piswitch/protocol"
 import { startServer, type RunningServer } from "@piswitch/server"
 import { openPeer, type Peer } from "../../server/test/helpers"
+import { configFile, readMachine, writeMachineName } from "../src/config"
 import { ExtensionConnection, extensionSocketUrl } from "../src/connection"
-
-async function waitUntil(condition: () => boolean, description: string, timeoutMs = 4000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`)
-    await Bun.sleep(5)
-  }
-}
+import { createMachineFollower } from "../src/machine"
 
 const TOKEN = "{{SECRET_q7m2v4x8}}"
 
@@ -84,6 +81,57 @@ describe("extension connection", () => {
     connection.close("session_shutdown")
     const left = await browser.waitFor("instance.left")
     expect(left).toMatchObject({ instanceId: "extension-instance" })
+  })
+
+  test("a heartbeat re-read of the machine file announces the new name, with no restart", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "piswitch-machine-live-"))
+    await writeFile(configFile(directory), JSON.stringify({ machine: { id: "machine-1", name: "laptop" } }))
+
+    server = startServer({
+      token: TOKEN,
+      hostname: "127.0.0.1",
+      port: 0,
+      logLevel: "silent",
+    })
+
+    browser = await openPeer(`ws://127.0.0.1:${server.port}/`, { Origin: server.origin })
+    browser.send({ v: 1, type: "hello", role: "web", protocol: { min: 1, max: 1 } })
+    await browser.waitFor("tree.snapshot")
+
+    // The extension as index.ts wires it: the hello carries the name the file had
+    // at load, and every heartbeat re-reads the file the other pis on this
+    // machine write.
+    const follower = createMachineFollower({
+      initial: { id: "machine-1", name: "laptop" },
+      read: () => readMachine(directory),
+      announce: (machine) => connection?.renameMachine(machine),
+    })
+
+    connection = new ExtensionConnection({
+      server: `ws://127.0.0.1:${server.port}`,
+      token: TOKEN,
+      heartbeatMs: 20,
+      hello: {
+        instanceId: "machine-instance",
+        machine: { id: "machine-1", name: "laptop" },
+        cwd: { path: "/home/dev/project", label: "~/project" },
+        name: "machine",
+      },
+      onHeartbeat: () => void follower.refresh(),
+    })
+    connection.start()
+
+    expect(await browser.waitFor("instance.joined")).toMatchObject({
+      machine: { id: "machine-1", name: "laptop" },
+    })
+
+    try {
+      await writeMachineName("studio", directory)
+      const updated = await browser.waitFor("instance.updated")
+      expect(updated).toMatchObject({ instance: { instanceId: "machine-instance" }, machine: { id: "machine-1", name: "studio" } })
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
   })
 
   test("a relayed completion request reaches onRequest, and an answer goes back to the browser", async () => {

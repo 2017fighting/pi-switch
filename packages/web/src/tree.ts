@@ -51,10 +51,16 @@ function placeInstance(state: TreeState, machine: Machine, instance: InstanceVie
   return { seq: Math.max(state.seq, instance.seq), machines: sortMachines(machines) }
 }
 
-function replaceInstance(state: TreeState, instance: InstanceView): TreeState {
+/**
+ * One instance repainted where it stands. `machine` travels only on a machine
+ * rename: the heading is drawn from the machine, so it is replaced with it
+ * rather than left stale above the instances that moved with it.
+ */
+function replaceInstance(state: TreeState, instance: InstanceView, machine?: Machine): TreeState {
   let found = false
   const machines = state.machines.map((machineEntry) => ({
     ...machineEntry,
+    ...(machine && machineEntry.machine.id === machine.id ? { machine } : {}),
     cwds: machineEntry.cwds.map((group) => ({
       ...group,
       instances: group.instances.map((entry) => {
@@ -99,6 +105,7 @@ export function applyFrame(state: TreeState, frame: ServerFrame): TreeState {
     case "instance.joined":
       return placeInstance(state, frame.machine, frame.instance)
     case "instance.updated":
+      return replaceInstance(state, frame.instance, frame.machine)
     case "instance.stale":
       return replaceInstance(state, frame.instance)
     case "instance.left":

@@ -102,6 +102,39 @@ describe("web tree reducer", () => {
     expect(findInstance(state, "instance-2")).toBeUndefined()
   })
 
+  test("a machine rename repaints the heading without moving the instance", () => {
+    const state = applyFrame(snapshot(), {
+      v: 1,
+      type: "instance.updated",
+      seq: 6,
+      instance: { ...instance, seq: 6 },
+      machine: { id: "machine-1", name: "studio" },
+    })
+    expect(state.machines).toHaveLength(1)
+    expect(state.machines[0].machine).toEqual({ id: "machine-1", name: "studio" })
+    expect(state.machines[0].cwds[0].instances[0].instanceId).toBe("instance-1")
+  })
+
+  test("a machine rename names only the machine it is about", () => {
+    const twoMachines = applyFrame(snapshot(), {
+      v: 1,
+      type: "instance.joined",
+      seq: 3,
+      machine: { id: "machine-2", name: "laptop" },
+      instance: { ...instance, instanceId: "instance-2", cwd: { path: "/srv/app", label: "/srv/app" }, seq: 3 },
+    })
+    const state = applyFrame(twoMachines, {
+      v: 1,
+      type: "instance.updated",
+      seq: 7,
+      instance: { ...instance, seq: 7 },
+      machine: { id: "machine-1", name: "studio" },
+    })
+
+    const names = Object.fromEntries(state.machines.map((entry) => [entry.machine.id, entry.machine.name]))
+    expect(names).toEqual({ "machine-1": "studio", "machine-2": "laptop" })
+  })
+
   test("an unknown frame leaves the tree untouched", () => {
     const before = snapshot()
     const after = applyFrame(before, { v: 1, type: "future.frame" } as never)
