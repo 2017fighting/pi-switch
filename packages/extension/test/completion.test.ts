@@ -76,16 +76,25 @@ describe("pi's built-in inventory", () => {
       "fork",
       "clone",
       "export",
-      "import",
       "settings",
-      "share",
       "session",
-      "changelog",
       "reload",
       "quit",
+    ]
+    const refused = [
+      "login",
+      "logout",
+      "trust",
+      "copy",
+      "debug",
+      "bug",
+      "scoped-models",
+      // #26: no extension API for the content or the side effect.
+      "share",
+      "import",
+      "changelog",
       "hotkeys",
     ]
-    const refused = ["login", "logout", "trust", "copy", "debug", "bug", "scoped-models"]
 
     expect(BUILTIN_COMMANDS).toHaveLength(mapped.length + refused.length)
     expect(BUILTIN_COMMANDS.filter((command) => command.available).map((command) => command.name).sort()).toEqual(

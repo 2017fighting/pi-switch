@@ -1,4 +1,4 @@
-import type { ConfigAction, ResConfig } from "@piswitch/protocol"
+import type { ConfigAction, ResConfig, ResInfo } from "@piswitch/protocol"
 import type { InstanceCompletion } from "./completion"
 
 /** The last outcome of one configuration command, as the panel shows it. */
@@ -67,4 +67,33 @@ export function configNotice(outcome: ConfigOutcome | undefined): string | undef
     case "settings":
       return "settings loaded"
   }
+}
+
+/** The last information readout (#26): session statistics or an export. */
+export interface InfoState {
+  text?: string
+  filename?: string
+  error?: string
+}
+
+export function applyInfoResult(frame: ResInfo): InfoState {
+  return {
+    ...(frame.text !== undefined ? { text: frame.text } : {}),
+    ...(frame.filename !== undefined ? { filename: frame.filename } : {}),
+    ...(frame.error !== undefined ? { error: frame.error } : {}),
+  }
+}
+
+/** Hand an exported document to the browser as a download. */
+export function downloadHtml(filename: string, html: string): void {
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement("a")
+  anchor.href = url
+  anchor.download = filename
+  anchor.rel = "noopener"
+  document.body.append(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
 }

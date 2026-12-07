@@ -1,13 +1,15 @@
 import { useState } from "react"
 import type { ConfigAction, InstanceView } from "@piswitch/protocol"
 import type { InstanceCompletion } from "./completion"
-import { configNotice, modelOptions, thinkingOptions, type ConfigState } from "./config"
+import { configNotice, modelOptions, thinkingOptions, type ConfigState, type InfoState } from "./config"
 
 export interface ConfigPanelProps {
   instance: InstanceView
   completion: InstanceCompletion | undefined
   state: ConfigState | undefined
+  info: InfoState | undefined
   onRun(action: ConfigAction, extra: { value?: string; instructions?: string }): void
+  onInfo(action: "session" | "export"): void
 }
 
 /**
@@ -16,7 +18,7 @@ export interface ConfigPanelProps {
  * readout. It sits beside the transcript so changing a setting never hides the
  * conversation it applies to.
  */
-export function ConfigPanel({ instance, completion, state, onRun }: ConfigPanelProps) {
+export function ConfigPanel({ instance, completion, state, info, onRun, onInfo }: ConfigPanelProps) {
   const [name, setName] = useState(instance.name)
   const [instructions, setInstructions] = useState("")
   const models = modelOptions(completion)
@@ -113,7 +115,21 @@ export function ConfigPanel({ instance, completion, state, onRun }: ConfigPanelP
           </span>
         </div>
 
+        <div className="config-field">
+          <span>Session</span>
+          <span className="config-inline">
+            <button type="button" onClick={() => onInfo("session")}>
+              Info
+            </button>
+            <button type="button" onClick={() => onInfo("export")}>
+              Export HTML
+            </button>
+          </span>
+        </div>
+
         {settings?.settingsText ? <pre className="config-settings">{settings.settingsText}</pre> : null}
+        {info?.error ? <p className="config-hint">refused: {info.error}</p> : null}
+        {info?.text ? <pre className="config-settings">{info.text}</pre> : null}
       </div>
     </details>
   )

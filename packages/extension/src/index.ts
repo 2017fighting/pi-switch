@@ -4,6 +4,7 @@ import { PROTOCOL_VERSION, type Envelope, type SessionSummary } from "@piswitch/
 import { LIFECYCLE_COMMAND, createCommandContextRelay } from "./command-context"
 import { CommandBridge } from "./commands"
 import { ConfigBridge } from "./config-commands"
+import { InfoBridge } from "./info"
 import { CompletionBridge, supportedThinkingLevels } from "./completion"
 import { ExtensionConnection } from "./connection"
 import { configFile, loadOrCreateConfig, resolveToken } from "./config"
@@ -74,6 +75,7 @@ export default function piSwitch(pi: ExtensionAPI) {
   let interactions: InteractionBridge | undefined
   let lifecycle: LifecycleBridge | undefined
   let config: ConfigBridge | undefined
+  let info: InfoBridge | undefined
   let completion: CompletionBridge | undefined
   /** The live context of the bound session: where `history.page` reads from. */
   let sessionContext: ExtensionContext | undefined
@@ -170,6 +172,7 @@ export default function piSwitch(pi: ExtensionAPI) {
         commands?.handleFrame(frame)
         void lifecycle?.handleFrame(frame)
         void config?.handleFrame(frame)
+        info?.handleFrame(frame)
       },
       onLog: note,
       onPlugin: (frame: Envelope) => {
@@ -212,6 +215,16 @@ export default function piSwitch(pi: ExtensionAPI) {
     history = new HistoryBridge({
       read: () => sessionContext?.sessionManager,
       send: (reply) => established.reply(reply),
+    })
+    info = new InfoBridge({
+      target: {
+        branch: () => session.getBranch(),
+        contextUsage: () => ctx.getContextUsage(),
+        modelId: () => (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined),
+        sessionName: () => ctx.sessionManager.getSessionName(),
+        sessionId: () => ctx.sessionManager.getSessionId(),
+      },
+      send: (frame) => established.sendFrame(frame),
     })
     config = new ConfigBridge({
       target: {

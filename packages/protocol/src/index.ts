@@ -445,6 +445,56 @@ export const resConfigSchema = Type.Object(
   { additionalProperties: false },
 )
 
+// --- information commands (#26): statistics and export ---
+
+/**
+ * The information commands a browser can ask for. `/changelog`, `/hotkeys`,
+ * `/share` and `/import` are deliberately absent: pi exposes no extension API
+ * for their content or side effects, so they stay terminal-only and the browser
+ * refuses them with that reason rather than inventing a source.
+ */
+export const infoActionSchema = Type.Union([Type.Literal("session"), Type.Literal("export")])
+
+export type InfoAction = Static<typeof infoActionSchema>
+
+export const cmdInfoRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("cmd.info"),
+    instanceId: Type.String(),
+    requestId: Type.String(),
+    action: infoActionSchema,
+  },
+  { additionalProperties: false },
+)
+
+export const cmdInfoSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("cmd.info"), requestId: Type.String(), action: infoActionSchema },
+  { additionalProperties: false },
+)
+
+const infoOutcomeFields = {
+  requestId: Type.String(),
+  action: infoActionSchema,
+  ok: Type.Boolean(),
+  error: Type.Optional(Type.String()),
+  /** The `/session` readout, plain text. */
+  text: Type.Optional(Type.String()),
+  /** The `/export` document, and the name the browser saves it under. */
+  html: Type.Optional(Type.String()),
+  filename: Type.Optional(Type.String()),
+}
+
+export const resInfoEventSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("res.info"), ...infoOutcomeFields },
+  { additionalProperties: false },
+)
+
+export const resInfoSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("res.info"), instanceId: Type.String(), ...infoOutcomeFields },
+  { additionalProperties: false },
+)
+
 /**
  * One entry of the session tree a `/tree` picker moves around in. `depth` is how
  * deep the entry sits in pi's tree, so a picker can indent a branch; `preview`
@@ -1230,6 +1280,10 @@ export type CmdConfig = Static<typeof cmdConfigSchema>
 export type CmdConfigRequest = Static<typeof cmdConfigRequestSchema>
 export type ResConfig = Static<typeof resConfigSchema>
 export type ResConfigEvent = Static<typeof resConfigEventSchema>
+export type CmdInfo = Static<typeof cmdInfoSchema>
+export type CmdInfoRequest = Static<typeof cmdInfoRequestSchema>
+export type ResInfo = Static<typeof resInfoSchema>
+export type ResInfoEvent = Static<typeof resInfoEventSchema>
 
 export type CompletionCommandKind = Static<typeof completionCommandKindSchema>
 export type CompletionCommand = Static<typeof completionCommandSchema>
@@ -1266,13 +1320,13 @@ export type ResError = Static<typeof resErrorSchema>
 export type OriginMarker = Static<typeof originMarkerSchema>
 
 /** A command relayed from the browser hop to an extension socket. */
-export type CommandFrame = CmdPrompt | CmdAbort | CmdSession | CmdSessionList | CmdSessionTree | CmdConfig
+export type CommandFrame = CmdPrompt | CmdAbort | CmdSession | CmdSessionList | CmdSessionTree | CmdConfig | CmdInfo
 
 /** A response relayed from an extension socket back to the browser that asked. */
-export type ResponseFrame = ResPrompt | ResAbort | ResError | ResSession | ResSessionList | ResSessionTree | ResConfig
+export type ResponseFrame = ResPrompt | ResAbort | ResError | ResSession | ResSessionList | ResSessionTree | ResConfig | ResInfo
 
 /** A command a browser writes and the server relays: the browser hop carries the instance. */
-export type CommandRequest = CmdPromptRequest | CmdAbortRequest | CmdSessionRequest | CmdSessionListRequest | CmdSessionTreeRequest | CmdConfigRequest
+export type CommandRequest = CmdPromptRequest | CmdAbortRequest | CmdSessionRequest | CmdSessionListRequest | CmdSessionTreeRequest | CmdConfigRequest | CmdInfoRequest
 
 /**
  * The plugin family: `<capability>.<phase>` frames the server relays without
@@ -1634,6 +1688,7 @@ export type ExtensionFrame =
   | ResSessionListEvent
   | ResSessionTreeEvent
   | ResConfigEvent
+  | ResInfoEvent
   | CompletionListEvent
   | CompletionResultsEvent
 

@@ -10,6 +10,7 @@ import {
   cmdSessionRequestSchema,
   cmdSessionTreeRequestSchema,
   cmdConfigRequestSchema,
+  cmdInfoRequestSchema,
   completionListEventSchema,
   completionListRequestSchema,
   completionQueryRelaySchema,
@@ -40,11 +41,14 @@ import {
   resSessionListEventSchema,
   resSessionTreeEventSchema,
   resConfigEventSchema,
+  resInfoEventSchema,
   sessionEventSchemaFor,
   type CmdAbort,
   type CmdAbortRequest,
   type CmdConfig,
   type CmdConfigRequest,
+  type CmdInfo,
+  type CmdInfoRequest,
   type CmdPrompt,
   type CmdPromptRequest,
   type CmdSession,
@@ -76,6 +80,7 @@ import {
   type ResSessionEvent,
   type ResSessionListEvent,
   type ResConfigEvent,
+  type ResInfoEvent,
   type ResSessionTreeEvent,
   type ServerFrame,
   type SessionEvent,
@@ -531,6 +536,16 @@ export function startServer(options: ServerOptions): RunningServer {
       if (!hub.command(request.instanceId, command, reply)) {
         rejectVanishedInstance(socket, request.instanceId, request.requestId)
       }
+      return
+    }
+
+    if (frame.type === "cmd.info") {
+      if (!checkRead(cmdInfoRequestSchema, frame)) return
+      const request = frame as unknown as CmdInfoRequest
+      const command: CmdInfo = { v: 1, type: "cmd.info", requestId: request.requestId, action: request.action }
+      if (!hub.command(request.instanceId, command, reply)) {
+        rejectVanishedInstance(socket, request.instanceId, request.requestId)
+      }
     }
   }
 
@@ -622,6 +637,24 @@ export function startServer(options: ServerOptions): RunningServer {
         ...(event.error !== undefined ? { error: event.error } : {}),
         ...(event.value !== undefined ? { value: event.value } : {}),
         ...(event.settingsText !== undefined ? { settingsText: event.settingsText } : {}),
+      })
+      return
+    }
+
+    if (frame.type === "res.info") {
+      if (!checkRead(resInfoEventSchema, frame)) return
+      const event = frame as unknown as ResInfoEvent
+      hub.respond({
+        v: 1,
+        type: "res.info",
+        instanceId,
+        requestId: event.requestId,
+        action: event.action,
+        ok: event.ok,
+        ...(event.error !== undefined ? { error: event.error } : {}),
+        ...(event.text !== undefined ? { text: event.text } : {}),
+        ...(event.html !== undefined ? { html: event.html } : {}),
+        ...(event.filename !== undefined ? { filename: event.filename } : {}),
       })
     }
   }

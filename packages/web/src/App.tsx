@@ -18,6 +18,7 @@ import {
   type InstanceView,
   type ResAbort,
   type ResConfig,
+  type ResInfo,
   type ResError,
   type ResPrompt,
   type ResSession,
@@ -33,7 +34,7 @@ import type { ComposerNotice } from "./ComposerView"
 import { InteractionCards } from "./InteractionCard"
 import { LifecycleSheet } from "./LifecycleView"
 import { ConfigPanel } from "./ConfigPanel"
-import { applyConfigResult, type ConfigState } from "./config"
+import { applyConfigResult, applyInfoResult, downloadHtml, type ConfigState, type InfoState } from "./config"
 import { abortRequest, commandErrorLabel, dispositionLabel, promptRequest, type ComposerAction } from "./composer"
 import {
   applyCompletionList,
@@ -130,6 +131,7 @@ export function App() {
   /** The bounded lists each instance pushed, dropped when it leaves. */
   const [completions, setCompletions] = useState<Record<string, InstanceCompletion>>({})
   const [configs, setConfigs] = useState<Record<string, ConfigState>>({})
+  const [infos, setInfos] = useState<Record<string, InfoState>>({})
   /** The last `@` walk per instance, with the prefix it answered. */
   const [fileCompletions, setFileCompletions] = useState<Record<string, FileCompletion>>({})
   /** The open plugin interactions per instance, until the plugin closes each one. */
@@ -385,6 +387,16 @@ export function App() {
         return
       }
 
+      if (frame.type === "res.info") {
+        const result = frame as unknown as ResInfo
+        if (result.ok && result.action === "export" && result.html) {
+          downloadHtml(result.filename ?? "pi-session.html", result.html)
+          return
+        }
+        setInfos((current) => ({ ...current, [result.instanceId]: applyInfoResult(result) }))
+        return
+      }
+
       if (frame.type === "res.config") {
         const result = frame as unknown as ResConfig
         setConfigs((current) => ({
@@ -617,6 +629,10 @@ export function App() {
               instance={instance}
               completion={completions[instance.instanceId]}
               state={configs[instance.instanceId]}
+              info={infos[instance.instanceId]}
+              onInfo={(action) => {
+                send({ v: 1, type: "cmd.info", instanceId: instance.instanceId, requestId: crypto.randomUUID(), action })
+              }}
               onRun={(action, extra) => {
                 const requestId = crypto.randomUUID()
                 send({
