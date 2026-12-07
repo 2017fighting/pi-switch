@@ -205,7 +205,8 @@ export class ExtensionConnection {
       const piece = this.#outbox[0]!
       this.#outbox.shift()
       try {
-        ;(socket as unknown as { send(data: string, compress?: boolean): void }).send(piece, true)
+        const writer = socket as unknown as { send(data: string, compress?: boolean): void }
+        writer.send(piece, true)
       } catch {
         this.#outbox.unshift(piece)
         this.#scheduleFlush()
