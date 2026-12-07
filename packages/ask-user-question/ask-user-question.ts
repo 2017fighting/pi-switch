@@ -564,8 +564,11 @@ export function registerAskUserQuestionTool(pi: ExtensionAPI): void {
 			try {
 				// Emit event for external listeners (e.g., notification plugins)
 				emitAskUserPromptEvent(pi, typed, toolCallId);
-				remote = askRemotely(sdk, typed, open);
 				if (viaRpc) return await runRpcPath(pi, ctx.ui, typed, toolCallId);
+				// The RPC walker builds its result from the host's own dialogs without
+				// going through `open`, so a web answer could not dismiss it. The web is
+				// offered the question exactly where the terminal dialog is offered it.
+				remote = askRemotely(sdk, typed, open);
 				return await runTuiPath(pi, ctx, typed, open);
 			} finally {
 				remote?.close();

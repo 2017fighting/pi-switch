@@ -87,6 +87,24 @@ describe("with no pi-switch extension loaded", () => {
   })
 })
 
+describe("an RPC host", () => {
+  test("answers through its own dialogs: the web is not offered a question it could not dismiss", async () => {
+    const { scripted, peer } = register()
+    // The dialog primitives an ACP host exposes: the walker answers from these.
+    const ctx = terminalAnswer(undefined)
+    ;(ctx as unknown as { mode: string }).mode = "rpc"
+    ;(ctx.ui as unknown as { select: unknown }).select = async () => "1. Red — warm"
+    ;(ctx.ui as unknown as { input: unknown }).input = async () => undefined
+
+    const result = await run(scripted, ctx)
+    await Bun.sleep(1)
+
+    expect(result.details).toMatchObject({ cancelled: false, answers: [{ answer: "Red" }] })
+    expect(peer.requests).toHaveLength(0)
+    expect(peer.closed).toHaveLength(0)
+  })
+})
+
 describe("with a pi-switch extension on the bus", () => {
   test("the questionnaire is put to the web with its previews inline", async () => {
     const { scripted, peer } = register()
