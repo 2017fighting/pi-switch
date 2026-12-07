@@ -64,6 +64,7 @@ import {
   answerRequest,
   applyClosed,
   applyPending,
+  applyPendingSet,
   applyRelayError,
   applyRequest,
   applyResult,
@@ -327,6 +328,11 @@ export function App() {
         } else if (frame.type === "plugin.interaction.closed") {
           const closed = frame.payload as InteractionClosedRecord
           updateInteractions(frame.instanceId, (state) => applyClosed(state, closed))
+        } else if (frame.type === "plugin.interaction.pending") {
+          // The machine reattached and this is the open set it actually holds:
+          // anything asked during the gap appears, anything answered elsewhere goes.
+          const pending = frame.payload as { requests: InteractionRequestRecord[] }
+          updateInteractions(frame.instanceId, (state) => applyPendingSet(state, pending.requests))
         }
         return
       }
