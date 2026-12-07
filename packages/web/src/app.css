@@ -1059,6 +1059,8 @@ html {
   background: var(--bg-surface);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+}
+
 /* An open plugin question. It sits under the pane, never over it: the reader
    may answer it or ignore it, and it closes only when the plugin says so. */
 .interactions {
