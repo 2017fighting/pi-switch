@@ -1,0 +1,374 @@
+{
+  "root": "/root/.pi/agent/sessions",
+  "files": 406,
+  "group": "nested",
+  "skipped_non_session_files": 96,
+  "file_bytes": {
+    "n": 406,
+    "min": 7479,
+    "p25": 200162,
+    "median": 365188,
+    "p75": 581022,
+    "p90": 963970,
+    "p95": 1157169,
+    "p99": 1629091,
+    "max": 2370612,
+    "mean": 451181.2,
+    "total": 183179561
+  },
+  "entries_per_file": {
+    "n": 406,
+    "min": 7,
+    "p25": 43,
+    "median": 80,
+    "p75": 147,
+    "p90": 220,
+    "p95": 267,
+    "p99": 422,
+    "max": 555,
+    "mean": 104.9,
+    "total": 42582
+  },
+  "entry_type_bytes": {
+    "message": {
+      "count": 40762,
+      "bytes": 182252841
+    },
+    "custom": {
+      "count": 131,
+      "bytes": 636962
+    },
+    "session": {
+      "count": 406,
+      "bytes": 100923
+    },
+    "session_info": {
+      "count": 415,
+      "bytes": 68565
+    },
+    "model_change": {
+      "count": 406,
+      "bytes": 58785
+    },
+    "thinking_level_change": {
+      "count": 406,
+      "bytes": 53589
+    },
+    "context_edit": {
+      "count": 56,
+      "bytes": 7896
+    }
+  },
+  "message_role_bytes": {
+    "assistant": {
+      "count": 18379,
+      "bytes": 91016756
+    },
+    "toolResult": {
+      "count": 21552,
+      "bytes": 84357293
+    },
+    "system": {
+      "count": 375,
+      "bytes": 5322699
+    },
+    "user": {
+      "count": 456,
+      "bytes": 1556093
+    }
+  },
+  "block_bytes": {
+    "text": {
+      "count": 30310,
+      "bytes": 80833942
+    },
+    "thinking": {
+      "count": 8905,
+      "bytes": 44344470
+    },
+    "toolCall": {
+      "count": 21560,
+      "bytes": 26639455
+    }
+  },
+  "hidden_bytes": {
+    "system_message": 5322699,
+    "compaction_summary": 0,
+    "usage_entry": 0,
+    "other_entry": 926720
+  },
+  "tiers": {
+    "full": {
+      "bytes": {
+        "n": 406,
+        "min": 1174,
+        "p25": 109189,
+        "median": 204863,
+        "p75": 460727,
+        "p90": 783431,
+        "p95": 1040788,
+        "p99": 1479746,
+        "max": 2186750,
+        "mean": 331404.0,
+        "total": 134550029
+      },
+      "ratio_of_raw": {
+        "n": 406,
+        "min": 0.0764,
+        "p25": 0.4696,
+        "median": 0.6841,
+        "p75": 0.8413,
+        "p90": 0.899,
+        "p95": 0.927,
+        "p99": 0.961,
+        "max": 0.9786,
+        "mean": 0.6,
+        "total": 263.5336
+      }
+    },
+    "no_thinking": {
+      "bytes": {
+        "n": 406,
+        "min": 836,
+        "p25": 90273,
+        "median": 169295,
+        "p75": 332694,
+        "p90": 494876,
+        "p95": 574820,
+        "p99": 704253,
+        "max": 1033428,
+        "mean": 222159.3,
+        "total": 90196662
+      },
+      "ratio_of_raw": {
+        "n": 406,
+        "min": 0.0071,
+        "p25": 0.3792,
+        "median": 0.4759,
+        "p75": 0.6001,
+        "p90": 0.7083,
+        "p95": 0.7655,
+        "p99": 0.8422,
+        "max": 0.9014,
+        "mean": 0.5,
+        "total": 197.9392
+      }
+    },
+    "capped_2k": {
+      "bytes": {
+        "n": 406,
+        "min": 836,
+        "p25": 45052,
+        "median": 84670,
+        "p75": 170804,
+        "p90": 276454,
+        "p95": 337984,
+        "p99": 507724,
+        "max": 601990,
+        "mean": 120795.4,
+        "total": 49042928
+      },
+      "ratio_of_raw": {
+        "n": 406,
+        "min": 0.0071,
+        "p25": 0.1889,
+        "median": 0.2551,
+        "p75": 0.3436,
+        "p90": 0.4333,
+        "p95": 0.4739,
+        "p99": 0.5625,
+        "max": 0.7309,
+        "mean": 0.3,
+        "total": 110.4359
+      }
+    },
+    "minimal": {
+      "bytes": {
+        "n": 406,
+        "min": 523,
+        "p25": 40952,
+        "median": 75874,
+        "p75": 138021,
+        "p90": 196728,
+        "p95": 231940,
+        "p99": 316506,
+        "max": 400252,
+        "mean": 94984.5,
+        "total": 38563693
+      },
+      "ratio_of_raw": {
+        "n": 406,
+        "min": 0.0062,
+        "p25": 0.1712,
+        "median": 0.2116,
+        "p75": 0.2806,
+        "p90": 0.3567,
+        "p95": 0.4092,
+        "p99": 0.5153,
+        "max": 0.7114,
+        "mean": 0.2,
+        "total": 93.8982
+      }
+    }
+  },
+  "image_block_bytes": {
+    "n": 0
+  },
+  "sessions_at_or_below_entries": {
+    "50": {
+      "count": 130,
+      "share": 0.3202
+    },
+    "100": {
+      "count": 243,
+      "share": 0.5985
+    },
+    "200": {
+      "count": 353,
+      "share": 0.8695
+    },
+    "500": {
+      "count": 404,
+      "share": 0.9951
+    },
+    "1000": {
+      "count": 406,
+      "share": 1.0
+    }
+  },
+  "sessions_with_images": 0,
+  "sessions_with_branches": 0,
+  "branch_points_per_session": {
+    "n": 406,
+    "min": 0,
+    "p25": 0,
+    "median": 0,
+    "p75": 0,
+    "p90": 0,
+    "p95": 0,
+    "p99": 0,
+    "max": 0,
+    "mean": 0.0,
+    "total": 0
+  },
+  "active_branch_entries": {
+    "n": 406,
+    "min": 6,
+    "p25": 42,
+    "median": 79,
+    "p75": 146,
+    "p90": 219,
+    "p95": 266,
+    "p99": 421,
+    "max": 554,
+    "mean": 103.9,
+    "total": 42176
+  },
+  "tree_entries_total": {
+    "n": 406,
+    "min": 6,
+    "p25": 42,
+    "median": 79,
+    "p75": 146,
+    "p90": 219,
+    "p95": 266,
+    "p99": 421,
+    "max": 554,
+    "mean": 103.9,
+    "total": 42176
+  },
+  "off_branch_entry_share": 0.0,
+  "sessions_with_compaction": 0,
+  "largest_entries": [
+    {
+      "bytes": 274846,
+      "path": "/root/.pi/agent/sessions/--root-work-anyget-crawler-fs--/2026-12-02T03-19-06-506Z_01a234c3-560a-77e4-9423-14f78dff2b52/ebae8c8c-cead-4f60-918b-be0c6997f1c8/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 259567,
+      "path": "/root/.pi/agent/sessions/--root-clone-pi-subagents--/2026-09-24T03-49-35-496Z_01a0d188-7287-764e-8bd0-2c259d4161ec/ed603255-6c23-42b3-93a3-f810ccfa20e0/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 238975,
+      "path": "/root/.pi/agent/sessions/--root-clone-MoviePilot--/2026-12-01T07-11-24-600Z_01a23071-a7b8-7522-81bd-5bf9eff4e9db/ed46c775-f170-40dd-8a0b-2b40f2791701/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 203755,
+      "path": "/root/.pi/agent/sessions/--root-work-anyget-crawler-fs--/2026-12-04T02-49-57-964Z_01a23ef5-5fcc-7569-ba25-642642840093/fdc6952a-b56d-4acb-a377-6f15e62ee38a/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 199595,
+      "path": "/root/.pi/agent/sessions/--root-work-anyget-crawler-fs--/2026-12-04T02-49-57-964Z_01a23ef5-5fcc-7569-ba25-642642840093/fdc6952a-b56d-4acb-a377-6f15e62ee38a/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 177449,
+      "path": "/root/.pi/agent/sessions/--root-work-anyget-crawler-fs--/2026-12-02T03-19-06-506Z_01a234c3-560a-77e4-9423-14f78dff2b52/ebae8c8c-cead-4f60-918b-be0c6997f1c8/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 173390,
+      "path": "/root/.pi/agent/sessions/--root-work-anyget-crawler-fs--/2026-10-21T07-35-08-913Z_01a15d62-a771-73d3-855a-9244d02d42a8/046354c8-893d-45f3-9170-87b17e2fe3b9/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 168043,
+      "path": "/root/.pi/agent/sessions/--root-clone-MoviePilot--/2026-12-01T07-11-24-600Z_01a23071-a7b8-7522-81bd-5bf9eff4e9db/689ddd5f-1e9d-480e-ae22-d669012e6315/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 164676,
+      "path": "/root/.pi/agent/sessions/--root-work-anyget-crawler-fs--/2026-10-21T07-35-08-913Z_01a15d62-a771-73d3-855a-9244d02d42a8/3199d817-0db0-4169-a032-9009b1e3c2d0/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 164470,
+      "path": "/root/.pi/agent/sessions/--root-clone-home-ops--/2026-10-13T01-12-09-736Z_01a132d1-2508-7518-8ffd-66ed3ed8d796/67c03539-f925-4d93-930d-c10964f0895a/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 159508,
+      "path": "/root/.pi/agent/sessions/--root-clone-MoviePilot--/2026-12-01T07-11-24-600Z_01a23071-a7b8-7522-81bd-5bf9eff4e9db/ed46c775-f170-40dd-8a0b-2b40f2791701/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 151252,
+      "path": "/root/.pi/agent/sessions/--root-clone-javdb_rss--/2026-09-30T06-45-24-184Z_01a0f10f-9058-71fd-bb76-6c5675aea8e6/21fea8d7-9918-4376-a809-3684046d31c1/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 150986,
+      "path": "/root/.pi/agent/sessions/--root-work-anyget-crawler-fs--/2026-12-07T02-07-09-122Z_01a24e41-4142-7467-a429-56cd385be8bc/0725a919-0de2-4586-ba8d-def2d5698fac/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 141764,
+      "path": "/root/.pi/agent/sessions/--root-clone-home-ops--/2026-09-28T01-59-03-554Z_01a0e5bc-b082-70fb-9a8c-806a62f46749/95ab4bf4-ba41-4938-878e-06dc1b1b9de9/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    },
+    {
+      "bytes": 139719,
+      "path": "/root/.pi/agent/sessions/--root-clone-remote-agent--/2026-10-22T08-15-51-787Z_01a162ae-49ea-77fa-8c73-a5bfbef3e64b/b3de4186-ad0f-4633-be44-28a591f9e7a3/run-0/session.jsonl",
+      "type": "message",
+      "role": "assistant"
+    }
+  ]
+}

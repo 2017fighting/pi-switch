@@ -1,0 +1,400 @@
+{
+  "root": "/root/.pi/agent/sessions",
+  "files": 1504,
+  "group": "top",
+  "skipped_non_session_files": 96,
+  "file_bytes": {
+    "n": 1504,
+    "min": 1158,
+    "p25": 160821,
+    "median": 628099,
+    "p75": 1191664,
+    "p90": 1761308,
+    "p95": 2273260,
+    "p99": 4413622,
+    "max": 11318171,
+    "mean": 824741.8,
+    "total": 1240411594
+  },
+  "entries_per_file": {
+    "n": 1504,
+    "min": 5,
+    "p25": 52,
+    "median": 161,
+    "p75": 309,
+    "p90": 468,
+    "p95": 626,
+    "p99": 1093,
+    "max": 3502,
+    "mean": 219.9,
+    "total": 330721
+  },
+  "entry_type_bytes": {
+    "message": {
+      "count": 321544,
+      "bytes": 1225772242
+    },
+    "custom_message": {
+      "count": 1458,
+      "bytes": 7563626
+    },
+    "custom": {
+      "count": 1183,
+      "bytes": 5553618
+    },
+    "compaction": {
+      "count": 13,
+      "bytes": 588350
+    },
+    "model_change": {
+      "count": 2411,
+      "bytes": 355290
+    },
+    "session": {
+      "count": 1504,
+      "bytes": 223344
+    },
+    "thinking_level_change": {
+      "count": 1622,
+      "bytes": 214803
+    },
+    "context_edit": {
+      "count": 983,
+      "bytes": 138603
+    },
+    "session_info": {
+      "count": 1,
+      "bytes": 152
+    }
+  },
+  "message_role_bytes": {
+    "assistant": {
+      "count": 149941,
+      "bytes": 636554963
+    },
+    "toolResult": {
+      "count": 164954,
+      "bytes": 536539628
+    },
+    "system": {
+      "count": 1245,
+      "bytes": 46094647
+    },
+    "user": {
+      "count": 5324,
+      "bytes": 6484493
+    },
+    "bashExecution": {
+      "count": 80,
+      "bytes": 98511
+    }
+  },
+  "block_bytes": {
+    "thinking": {
+      "count": 97753,
+      "bytes": 375616756
+    },
+    "text": {
+      "count": 213185,
+      "bytes": 369652398
+    },
+    "toolCall": {
+      "count": 165113,
+      "bytes": 152405267
+    },
+    "image": {
+      "count": 210,
+      "bytes": 48837135
+    }
+  },
+  "hidden_bytes": {
+    "system_message": 46094647,
+    "compaction_summary": 588350,
+    "usage_entry": 0,
+    "other_entry": 14049436
+  },
+  "tiers": {
+    "full": {
+      "bytes": {
+        "n": 1504,
+        "min": 93,
+        "p25": 111306,
+        "median": 475935,
+        "p75": 935532,
+        "p90": 1381718,
+        "p95": 1807169,
+        "p99": 3571073,
+        "max": 10805667,
+        "mean": 648456.6,
+        "total": 975278779
+      },
+      "ratio_of_raw": {
+        "n": 1504,
+        "min": 0.0011,
+        "p25": 0.6674,
+        "median": 0.7669,
+        "p75": 0.8213,
+        "p90": 0.8666,
+        "p95": 0.8908,
+        "p99": 0.9418,
+        "max": 0.995,
+        "mean": 0.7,
+        "total": 1027.6243
+      }
+    },
+    "no_thinking": {
+      "bytes": {
+        "n": 1504,
+        "min": 93,
+        "p25": 85043,
+        "median": 294016,
+        "p75": 568954,
+        "p90": 807256,
+        "p95": 1097840,
+        "p99": 1801372,
+        "max": 10150524,
+        "mean": 398646.6,
+        "total": 599564529
+      },
+      "ratio_of_raw": {
+        "n": 1504,
+        "min": 0.0011,
+        "p25": 0.3754,
+        "median": 0.4717,
+        "p75": 0.5617,
+        "p90": 0.6627,
+        "p95": 0.7359,
+        "p99": 0.8976,
+        "max": 0.995,
+        "mean": 0.5,
+        "total": 682.3285
+      }
+    },
+    "capped_2k": {
+      "bytes": {
+        "n": 1504,
+        "min": 93,
+        "p25": 47915,
+        "median": 187180,
+        "p75": 361787,
+        "p90": 529959,
+        "p95": 746961,
+        "p99": 1107570,
+        "max": 3962576,
+        "mean": 249793.2,
+        "total": 375688908
+      },
+      "ratio_of_raw": {
+        "n": 1504,
+        "min": 0.0011,
+        "p25": 0.2312,
+        "median": 0.2985,
+        "p75": 0.3742,
+        "p90": 0.4365,
+        "p95": 0.4798,
+        "p99": 0.5981,
+        "max": 0.995,
+        "mean": 0.3,
+        "total": 441.86129999999997
+      }
+    },
+    "minimal": {
+      "bytes": {
+        "n": 1504,
+        "min": 93,
+        "p25": 38850,
+        "median": 130170,
+        "p75": 230424,
+        "p90": 323696,
+        "p95": 435386,
+        "p99": 647062,
+        "max": 2140078,
+        "mean": 157770.6,
+        "total": 237286970
+      },
+      "ratio_of_raw": {
+        "n": 1504,
+        "min": 0.0011,
+        "p25": 0.1585,
+        "median": 0.2028,
+        "p75": 0.2522,
+        "p90": 0.3165,
+        "p95": 0.3656,
+        "p99": 0.5194,
+        "max": 0.995,
+        "mean": 0.2,
+        "total": 311.3053
+      }
+    }
+  },
+  "image_block_bytes": {
+    "n": 210,
+    "min": 208,
+    "p25": 84840,
+    "median": 147736,
+    "p75": 325064,
+    "p90": 602156,
+    "p95": 700344,
+    "p99": 875512,
+    "max": 1404876,
+    "mean": 232508.7,
+    "total": 48826820
+  },
+  "sessions_at_or_below_entries": {
+    "50": {
+      "count": 369,
+      "share": 0.2453
+    },
+    "100": {
+      "count": 577,
+      "share": 0.3836
+    },
+    "200": {
+      "count": 838,
+      "share": 0.5572
+    },
+    "500": {
+      "count": 1374,
+      "share": 0.9136
+    },
+    "1000": {
+      "count": 1480,
+      "share": 0.984
+    }
+  },
+  "sessions_with_images": 41,
+  "sessions_with_branches": 52,
+  "branch_points_per_session": {
+    "n": 1504,
+    "min": 0,
+    "p25": 0,
+    "median": 0,
+    "p75": 0,
+    "p90": 0,
+    "p95": 0,
+    "p99": 1,
+    "max": 4,
+    "mean": 0.0,
+    "total": 68
+  },
+  "active_branch_entries": {
+    "n": 1504,
+    "min": 4,
+    "p25": 51,
+    "median": 159,
+    "p75": 307,
+    "p90": 467,
+    "p95": 625,
+    "p99": 1092,
+    "max": 3481,
+    "mean": 218.4,
+    "total": 328474
+  },
+  "tree_entries_total": {
+    "n": 1504,
+    "min": 4,
+    "p25": 51,
+    "median": 160,
+    "p75": 308,
+    "p90": 467,
+    "p95": 625,
+    "p99": 1092,
+    "max": 3501,
+    "mean": 218.9,
+    "total": 329215
+  },
+  "off_branch_entry_share": 0.0023,
+  "sessions_with_compaction": 10,
+  "largest_entries": [
+    {
+      "bytes": 1405316,
+      "path": "/root/.pi/agent/sessions/--root-work-anyget-crawler-gq--/2026-09-10T10-03-47-679Z_01a08ac6-025f-7064-8038-bb304e60e31e.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 891159,
+      "path": "/root/.pi/agent/sessions/--root-clone-oh-my-mdc--/2026-11-04T08-24-58-978Z_01a1a5a9-4f61-76b6-9ed1-450544a769a6.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 876025,
+      "path": "/root/.pi/agent/sessions/--root-clone-oh-my-mdc--/2026-11-05T09-58-10-427Z_01a1ab24-fcfa-7340-a97c-518515f83b45.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 776165,
+      "path": "/root/.pi/agent/sessions/--root-clone-oh-my-mdc--/2026-11-04T06-37-14-246Z_01a1a546-aa86-7556-9b8f-9b4f1e3a6533.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 741397,
+      "path": "/root/.pi/agent/sessions/--root-clone-oh-my-mdc--/2026-11-04T06-37-14-246Z_01a1a546-aa86-7556-9b8f-9b4f1e3a6533.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 722653,
+      "path": "/root/.pi/agent/sessions/--root-clone-oh-my-mdc--/2026-11-04T06-37-14-246Z_01a1a546-aa86-7556-9b8f-9b4f1e3a6533.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 715351,
+      "path": "/root/.pi/agent/sessions/--root-clone-oh-my-mdc--/2026-11-04T08-24-58-978Z_01a1a5a9-4f61-76b6-9ed1-450544a769a6.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 710771,
+      "path": "/root/.pi/agent/sessions/--root-clone-oh-my-mdc--/2026-11-04T08-24-58-978Z_01a1a5a9-4f61-76b6-9ed1-450544a769a6.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 707227,
+      "path": "/root/.pi/agent/sessions/--root-clone-oh-my-mdc--/2026-11-04T08-24-58-978Z_01a1a5a9-4f61-76b6-9ed1-450544a769a6.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 700907,
+      "path": "/root/.pi/agent/sessions/--root-clone-oh-my-mdc--/2026-11-04T08-24-58-978Z_01a1a5a9-4f61-76b6-9ed1-450544a769a6.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 700851,
+      "path": "/root/.pi/agent/sessions/--root-clone-oh-my-mdc--/2026-11-04T08-24-58-978Z_01a1a5a9-4f61-76b6-9ed1-450544a769a6.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 696780,
+      "path": "/root/.pi/agent/sessions/--root-clone-oh-my-mdc--/2026-11-04T06-37-14-246Z_01a1a546-aa86-7556-9b8f-9b4f1e3a6533.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 695506,
+      "path": "/root/.pi/agent/sessions/--root-work-anyget-crawler-fs--/2026-09-30T01-27-56-155Z_01a0efec-e9fb-7486-a9cd-95044620f692.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 692624,
+      "path": "/root/.pi/agent/sessions/--root-clone-oh-my-mdc--/2026-11-04T06-37-14-246Z_01a1a546-aa86-7556-9b8f-9b4f1e3a6533.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    },
+    {
+      "bytes": 687613,
+      "path": "/root/.pi/agent/sessions/--root-clone-oh-my-mdc--/2026-11-05T09-58-10-427Z_01a1ab24-fcfa-7340-a97c-518515f83b45.jsonl",
+      "type": "message",
+      "role": "toolResult"
+    }
+  ]
+}

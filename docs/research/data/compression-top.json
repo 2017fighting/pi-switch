@@ -1,0 +1,166 @@
+{
+  "root": "/root/.pi/agent/sessions",
+  "group": "top",
+  "files_measured": 1504,
+  "sample_every": 1,
+  "deflate_level": 6,
+  "uncompressed_payload_bytes": {
+    "raw_file": {
+      "n": 1504,
+      "min": 1163,
+      "median": 628365,
+      "p90": 1761839,
+      "max": 11318782,
+      "mean": 825004.47
+    },
+    "full_vis": {
+      "n": 1504,
+      "min": 95,
+      "median": 476144,
+      "p90": 1382016,
+      "max": 10806186,
+      "mean": 648641.62
+    },
+    "no_think_vis": {
+      "n": 1504,
+      "min": 95,
+      "median": 294157,
+      "p90": 807577,
+      "max": 10151043,
+      "mean": 398830.22
+    },
+    "minimal_vis": {
+      "n": 1504,
+      "min": 95,
+      "median": 130336,
+      "p90": 324080,
+      "max": 2141474,
+      "mean": 157953.73
+    },
+    "tail50_vis": {
+      "n": 1504,
+      "min": 95,
+      "median": 59023,
+      "p90": 121759,
+      "max": 1740269,
+      "mean": 70625.77
+    },
+    "tail50_min": {
+      "n": 1504,
+      "min": 95,
+      "median": 29376,
+      "p90": 43781,
+      "max": 186864,
+      "mean": 28237.86
+    }
+  },
+  "deflated_payload_bytes": {
+    "raw_file": {
+      "n": 1504,
+      "min": 562,
+      "median": 162989,
+      "p90": 479160,
+      "max": 6389695,
+      "mean": 238180.89
+    },
+    "full_vis": {
+      "n": 1504,
+      "min": 86,
+      "median": 133280,
+      "p90": 401091,
+      "max": 6290600,
+      "mean": 200352.54
+    },
+    "no_think_vis": {
+      "n": 1504,
+      "min": 86,
+      "median": 83676,
+      "p90": 241332,
+      "max": 6143205,
+      "mean": 127443.66
+    },
+    "minimal_vis": {
+      "n": 1504,
+      "min": 86,
+      "median": 40739,
+      "p90": 101848,
+      "max": 693978,
+      "mean": 50046.6
+    },
+    "tail50_vis": {
+      "n": 1504,
+      "min": 86,
+      "median": 16883,
+      "p90": 39026,
+      "max": 1128476,
+      "mean": 23338.96
+    },
+    "tail50_min": {
+      "n": 1504,
+      "min": 86,
+      "median": 9958,
+      "p90": 15339,
+      "max": 41494,
+      "mean": 9780.97
+    }
+  },
+  "compression_ratio": {
+    "raw_file": {
+      "n": 1504,
+      "min": 0.0403,
+      "median": 0.2775,
+      "p90": 0.3405,
+      "max": 0.7121,
+      "mean": 0.29
+    },
+    "full_vis": {
+      "n": 1504,
+      "min": 0.0381,
+      "median": 0.2985,
+      "p90": 0.4536,
+      "max": 0.9072,
+      "mean": 0.33
+    },
+    "no_think_vis": {
+      "n": 1504,
+      "min": 0.0381,
+      "median": 0.3002,
+      "p90": 0.465,
+      "max": 0.9072,
+      "mean": 0.33
+    },
+    "minimal_vis": {
+      "n": 1504,
+      "min": 0.0381,
+      "median": 0.3262,
+      "p90": 0.4529,
+      "max": 0.9072,
+      "mean": 0.35
+    },
+    "tail50_vis": {
+      "n": 1504,
+      "min": 0.0381,
+      "median": 0.3081,
+      "p90": 0.4483,
+      "max": 0.9072,
+      "mean": 0.34
+    },
+    "tail50_min": {
+      "n": 1504,
+      "min": 0.0381,
+      "median": 0.3539,
+      "p90": 0.4541,
+      "max": 0.9072,
+      "mean": 0.38
+    }
+  },
+  "image_blocks_measured": 210,
+  "image_base64_deflate_ratio": {
+    "n": 210,
+    "min": 0.0349,
+    "median": 0.7133,
+    "p90": 0.7435,
+    "max": 0.7559,
+    "mean": 0.65
+  }
+}
