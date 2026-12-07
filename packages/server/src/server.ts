@@ -1,11 +1,20 @@
 import { Hono } from "hono"
 import {
+  ChunkAssembler,
   PROTOCOL_VERSION,
   PROTOCOL_CLOSE_CODE,
   checkRead,
   cmdAbortRequestSchema,
   cmdPromptRequestSchema,
-  encodeFrame,
+  cmdSessionListRequestSchema,
+  cmdSessionRequestSchema,
+  cmdSessionTreeRequestSchema,
+  completionListEventSchema,
+  completionListRequestSchema,
+  completionQueryRelaySchema,
+  completionQueryRequestSchema,
+  completionResultsEventSchema,
+  encodeChunked,
   helloExtensionSchema,
   helloWebSchema,
   historyBlobErrorReplySchema,
@@ -18,28 +27,47 @@ import {
   instanceUpdateRequestSchema,
   protocolRangeSchema,
   protocolSupportsVersion,
-  readFrame,
+  readIncoming,
   resAbortEventSchema,
   resErrorEventSchema,
   resPromptEventSchema,
+  resSessionEventSchema,
+  resSessionListEventSchema,
+  resSessionTreeEventSchema,
   sessionEventSchemaFor,
   type CmdAbort,
   type CmdAbortRequest,
   type CmdPrompt,
   type CmdPromptRequest,
+  type CmdSession,
+  type CmdSessionList,
+  type CmdSessionRequest,
+  type CmdSessionTree,
   type CommandFrame,
+  type CompletionListEvent,
+  type CompletionQueryRelay,
+  type CompletionQueryRequest,
+  type CompletionResultsEvent,
   type Envelope,
   type HelloExtension,
   type HelloRejected,
+  type HistoryPageErrorReply,
+  type HistoryPageReply,
   type HistoryRequest,
   type ProtocolRange,
+  type RelayedRequest,
   type ResAbortEvent,
   type ResErrorEvent,
   type ResPromptEvent,
+  type ResSessionEvent,
+  type ResSessionListEvent,
+  type ResSessionTreeEvent,
   type ServerFrame,
   type SessionEvent,
 } from "@piswitch/protocol"
+import { FanoutSocket, FANOUT_DROP_AFTER_MS, FANOUT_PAUSE_BYTES } from "./backpressure"
 import { createHub, type Hub, type HubClient } from "./hub"
+import { createServerTransport, type ServerTransportSocket } from "./transport"
 
 export { createHub } from "./hub"
 export type { Hub, HubClient, InstanceRegistration } from "./hub"
@@ -57,6 +85,10 @@ export interface ServerOptions {
   /** Defaults to 5 min stale before gone. */
   goneAfterMs?: number
   logLevel?: "silent" | "info" | "debug" | "trace"
+  /** Defaults to 4 MiB: a web subscriber above this pauses until `drain`. */
+  fanoutPauseBytes?: number
+  /** Defaults to 30 s: a paused subscriber is disconnected after this. */
+  fanoutDropAfterMs?: number
 }
 
 export interface RunningServer {
@@ -73,6 +105,10 @@ interface SocketData {
   instanceId?: string
   client?: HubClient
   unsubscribe?: () => void
+  transport?: ServerTransportSocket
+  /** The web hop's chunking and backpressure outbox; absent on the extension hop. */
+  fanout?: FanoutSocket
+  assembler?: ChunkAssembler
 }
 
 /**
@@ -90,6 +126,16 @@ function isHistoryRequest(type: string): boolean {
 
 function isWebSocketUpgrade(request: Request): boolean {
   return request.headers.get("upgrade")?.toLowerCase() === "websocket"
+}
+
+/**
+ * The two codes a cut connection leaves behind: 1005 when the peer sent no
+ * status, 1006 when the transport failed. Every other code — 1000 for a clean
+ * exit and this server's own 44xx refusals — is a close the machine meant, and
+ * the instance goes at once.
+ */
+function isDropped(code: number): boolean {
+  return code === 1005 || code === 1006
 }
 
 function hasValidToken(request: Request, token: string): boolean {
@@ -217,7 +263,23 @@ export function startServer(options: ServerOptions): RunningServer {
       return app.fetch(request)
     },
     websocket: {
-      open() {},
+      // Compression is opt-in in Bun and a send does not compress unless asked,
+      // so both the negotiated threshold and the per-send flag are explicit.
+      perMessageDeflate: { compress: "64KB", decompress: "shared" },
+      maxPayloadLength: 16 * 1024 * 1024,
+      open(socket) {
+        const transport = createServerTransport(socket)
+        socket.data.transport = transport
+        socket.data.assembler = new ChunkAssembler()
+
+        if (socket.data.role === "web") {
+          socket.data.fanout = new FanoutSocket(transport, {
+            pauseAfterBytes: options.fanoutPauseBytes ?? FANOUT_PAUSE_BYTES,
+            dropAfterMs: options.fanoutDropAfterMs ?? FANOUT_DROP_AFTER_MS,
+            onDrop: () => socket.data.unsubscribe?.(),
+          })
+        }
+      },
       message(socket, message) {
         handleFrame(socket, message)
       },
@@ -226,30 +288,49 @@ export function startServer(options: ServerOptions): RunningServer {
         for (const [key, request] of pending) {
           if (request.requester === socket) pending.delete(key)
         }
-        if (socket.data.role === "extension" && socket.data.instanceId) {
-          hub.leave(socket.data.instanceId, reason || "socket_closed")
-          log("info", "instance.left", {
-            instanceId: socket.data.instanceId,
-            reason: reason || "socket_closed",
-            code,
-          })
+
+        const instanceId = socket.data.instanceId
+        const client = socket.data.client
+        if (socket.data.role !== "extension" || !instanceId || !client) return
+
+        if (isDropped(code)) {
+          // The machine did not say goodbye: it stays listed, read-only, until
+          // it comes back or the grace window runs out.
+          hub.drop(instanceId, client)
+          log("info", "instance.dropped", { instanceId, code })
+          return
         }
+
+        hub.leave(instanceId, reason || "socket_closed", client)
+        log("info", "instance.left", {
+          instanceId,
+          reason: reason || "socket_closed",
+          code,
+        })
       },
-      drain() {},
+      drain(socket) {
+        socket.data.transport?.notifyDrain()
+      },
     },
   })
 
   /**
-   * One frame, one socket. A blob body is the only thing that can outgrow a
-   * single frame here; chunking and reassembly above the transport threshold is
-   * #18's, and this is the one place that would have to hand a frame over.
+   * One logical frame, one socket. The web hop's outbox owns chunking and the
+   * pause/drain gate; the extension hop is chunked straight onto its transport.
    */
   function send(
     socket: Bun.ServerWebSocket<SocketData>,
-    frame: ServerFrame | CommandFrame | HistoryRequest,
+    frame: ServerFrame | CommandFrame | RelayedRequest,
   ) {
+    if (socket.data.fanout) {
+      socket.data.fanout.send(frame)
+      return
+    }
+
+    const transport = socket.data.transport
+    if (!transport) return
     try {
-      socket.send(encodeFrame(frame))
+      for (const piece of encodeChunked(frame)) transport.send(piece, { compress: true })
     } catch {
       socket.close(1011, "send_failed")
     }
@@ -381,6 +462,43 @@ export function startServer(options: ServerOptions): RunningServer {
       if (!hub.command(request.instanceId, command, reply)) {
         rejectVanishedInstance(socket, request.instanceId, request.requestId)
       }
+      return
+    }
+
+    if (frame.type === "cmd.session") {
+      if (!checkRead(cmdSessionRequestSchema, frame)) return
+      const request = frame as unknown as CmdSessionRequest
+      const command: CmdSession = {
+        v: 1,
+        type: "cmd.session",
+        requestId: request.requestId,
+        action: request.action,
+        ...(request.sessionPath ? { sessionPath: request.sessionPath } : {}),
+        ...(request.entryId ? { entryId: request.entryId } : {}),
+      }
+      if (!hub.command(request.instanceId, command, reply)) {
+        rejectVanishedInstance(socket, request.instanceId, request.requestId)
+      }
+      return
+    }
+
+    if (frame.type === "cmd.session_list") {
+      if (!checkRead(cmdSessionListRequestSchema, frame)) return
+      const request = frame as unknown as CmdSessionListRequest
+      const command: CmdSessionList = { v: 1, type: "cmd.session_list", requestId: request.requestId }
+      if (!hub.command(request.instanceId, command, reply)) {
+        rejectVanishedInstance(socket, request.instanceId, request.requestId)
+      }
+      return
+    }
+
+    if (frame.type === "cmd.session_tree") {
+      if (!checkRead(cmdSessionTreeRequestSchema, frame)) return
+      const request = frame as unknown as CmdSessionTreeRequest
+      const command: CmdSessionTree = { v: 1, type: "cmd.session_tree", requestId: request.requestId }
+      if (!hub.command(request.instanceId, command, reply)) {
+        rejectVanishedInstance(socket, request.instanceId, request.requestId)
+      }
     }
   }
 
@@ -414,11 +532,55 @@ export function startServer(options: ServerOptions): RunningServer {
       if (!checkRead(resErrorEventSchema, frame)) return
       const event = frame as unknown as ResErrorEvent
       hub.respond({ v: 1, type: "res.error", instanceId, requestId: event.requestId, code: event.code })
+      return
+    }
+
+    if (frame.type === "res.session") {
+      if (!checkRead(resSessionEventSchema, frame)) return
+      const event = frame as unknown as ResSessionEvent
+      hub.respond({
+        v: 1,
+        type: "res.session",
+        instanceId,
+        requestId: event.requestId,
+        ok: true,
+        action: event.action,
+        cancelled: event.cancelled,
+      })
+      return
+    }
+
+    if (frame.type === "res.session_list") {
+      if (!checkRead(resSessionListEventSchema, frame)) return
+      const event = frame as unknown as ResSessionListEvent
+      hub.respond({
+        v: 1,
+        type: "res.session_list",
+        instanceId,
+        requestId: event.requestId,
+        sessions: event.sessions,
+      })
+      return
+    }
+
+    if (frame.type === "res.session_tree") {
+      if (!checkRead(resSessionTreeEventSchema, frame)) return
+      const event = frame as unknown as ResSessionTreeEvent
+      hub.respond({
+        v: 1,
+        type: "res.session_tree",
+        instanceId,
+        requestId: event.requestId,
+        leafId: event.leafId,
+        entries: event.entries,
+      })
     }
   }
 
   function handleFrame(socket: Bun.ServerWebSocket<SocketData>, message: string | Buffer) {
-    const read = readFrame(message)
+    const assembler = (socket.data.assembler ??= new ChunkAssembler())
+    const read = readIncoming(message, assembler)
+    if (read === null) return
     if (!read.ok) {
       socket.close(4400, read.code)
       return
@@ -448,6 +610,36 @@ export function startServer(options: ServerOptions): RunningServer {
       if (checkRead(instanceUpdateRequestSchema, frame)) {
         hub.rename(socket.data.instanceId, frame.name)
       }
+      return
+    }
+
+    if (frame.type === "completion.list" && socket.data.role === "web") {
+      if (checkRead(completionListRequestSchema, frame)) {
+        // The extension re-reads pi and answers with the list frame it writes.
+        hub.forward(frame.instanceId as string, { v: PROTOCOL_VERSION, type: "completion.list" })
+      }
+      return
+    }
+
+    if (
+      frame.type === "completion.list" &&
+      socket.data.role === "extension" &&
+      socket.data.instanceId
+    ) {
+      // The extension pushes its bounded lists; the server stamps and fans out.
+      if (checkRead(completionListEventSchema, frame)) {
+        hub.publishCompletion(socket.data.instanceId, frame as unknown as CompletionListEvent)
+      }
+      return
+    }
+
+    if (frame.type === "completion.query" && socket.data.role === "web") {
+      relayCompletionQuery(socket, frame)
+      return
+    }
+
+    if (frame.type === "completion.results" && socket.data.role === "extension" && socket.data.instanceId) {
+      relayCompletionResults(socket, frame)
       return
     }
 
@@ -492,6 +684,54 @@ export function startServer(options: ServerOptions): RunningServer {
   }
 
   /**
+   * Hand a browser's `@` query to the machine that owns the session, with the
+   * id stripped off the extension hop. An instance this server does not hold is
+   * answered now, not waited on, through the shared `res.error` shape.
+   */
+  function relayCompletionQuery(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
+    if (!checkRead(completionQueryRequestSchema, frame)) return
+    const request = frame as unknown as CompletionQueryRequest
+
+    const relay: CompletionQueryRelay = {
+      v: PROTOCOL_VERSION,
+      type: "completion.query",
+      requestId: request.requestId,
+      prefix: request.prefix,
+    }
+    if (!hub.forward(request.instanceId, relay)) {
+      rejectVanishedInstance(socket, request.instanceId, request.requestId)
+      return
+    }
+
+    pending.set(pendingKey(request.instanceId, request.requestId), {
+      requester: socket,
+      instanceId: request.instanceId,
+    })
+  }
+
+  /** Hand the machine's file results back to the browser that asked, stamped with the instance. */
+  function relayCompletionResults(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
+    const instanceId = socket.data.instanceId
+    if (!instanceId) return
+    if (!checkRead(completionResultsEventSchema, frame)) return
+
+    const event = frame as unknown as CompletionResultsEvent
+    const key = pendingKey(instanceId, event.requestId)
+    const request = pending.get(key)
+    if (!request) return
+    pending.delete(key)
+
+    send(request.requester, {
+      v: PROTOCOL_VERSION,
+      type: "completion.results",
+      instanceId,
+      requestId: event.requestId,
+      items: event.items,
+      truncated: event.truncated,
+    })
+  }
+
+  /**
    * Hand a browser's history request to the machine that owns the session. An
    * instance this server does not hold is answered now, not waited on.
    */
@@ -523,11 +763,6 @@ export function startServer(options: ServerOptions): RunningServer {
     const instanceId = socket.data.instanceId
     if (!instanceId || typeof frame.requestId !== "string") return
 
-    const key = pendingKey(instanceId, frame.requestId)
-    const request = pending.get(key)
-    if (!request) return
-    pending.delete(key)
-
     const failed = frame.ok === false
     const schema =
       frame.type === "history.page"
@@ -538,6 +773,20 @@ export function startServer(options: ServerOptions): RunningServer {
           ? historyBlobErrorReplySchema
           : historyBlobReplySchema
     if (!checkRead(schema, frame)) return
+
+    // The hub writes one `history.page` of its own after a reattach; that answer
+    // is reconciled into the ring rather than relayed to a browser.
+    if (
+      frame.type === "history.page" &&
+      hub.reconcile(instanceId, frame as unknown as HistoryPageReply | HistoryPageErrorReply)
+    ) {
+      return
+    }
+
+    const key = pendingKey(instanceId, frame.requestId)
+    const request = pending.get(key)
+    if (!request) return
+    pending.delete(key)
 
     send(request.requester, { ...frame, instanceId } as unknown as ServerFrame)
   }

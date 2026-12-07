@@ -1,5 +1,5 @@
 import { connect } from "node:net"
-import type { Envelope, ExtensionFrame } from "@piswitch/protocol"
+import { ChunkAssembler, encodeChunked, readIncoming, type Envelope, type ExtensionFrame } from "@piswitch/protocol"
 
 export interface Peer {
   readonly socket: WebSocket
@@ -7,7 +7,10 @@ export interface Peer {
   waitFor<T extends Envelope = Envelope>(type: string, timeoutMs?: number): Promise<T>
   readonly closed: Promise<{ code: number; reason: string }>
   send(frame: ExtensionFrame): void
+  /** A peer shutting down on purpose: close code 1000, so the server leaves immediately. */
   close(): void
+  /** A peer whose socket was cut: no status code, so the server holds the instance stale first. */
+  drop(): void
 }
 
 function frameText(data: unknown): string {
@@ -25,6 +28,7 @@ export function openPeer(url: string, headers: Record<string, string>): Promise<
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url, { headers } as unknown as string[])
     const messages: Envelope[] = []
+    const assembler = new ChunkAssembler()
     const waiters: Array<{
       type: string
       resolve: (frame: Envelope) => void
@@ -64,9 +68,15 @@ export function openPeer(url: string, headers: Record<string, string>): Promise<
         })
       },
       send(frame: ExtensionFrame) {
-        socket.send(JSON.stringify(frame))
+        for (const piece of encodeChunked(frame)) socket.send(piece)
       },
       close() {
+        socket.close(1000, "peer_closed")
+      },
+      drop() {
+        // WHATWG close() without a code sends no status, which the server reports
+        // as 1005: indistinguishable from a cut connection, exactly the case the
+        // liveness state machine must not treat as a clean exit.
         socket.close()
       },
     }
@@ -81,12 +91,9 @@ export function openPeer(url: string, headers: Record<string, string>): Promise<
     }
 
     socket.onmessage = (event) => {
-      let frame: Envelope
-      try {
-        frame = JSON.parse(frameText(event.data)) as Envelope
-      } catch {
-        return
-      }
+      const read = readIncoming(frameText(event.data), assembler)
+      if (read === null || !read.ok) return
+      const frame = read.frame
       const index = waiters.findIndex((waiter) => waiter.type === frame.type)
       if (index >= 0) {
         const [waiter] = waiters.splice(index, 1)

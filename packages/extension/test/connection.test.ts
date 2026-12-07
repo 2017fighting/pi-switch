@@ -1,9 +1,26 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import type { Envelope } from "@piswitch/protocol"
 import { startServer, type RunningServer } from "@piswitch/server"
 import { openPeer, type Peer } from "../../server/test/helpers"
 import { ExtensionConnection, extensionSocketUrl } from "../src/connection"
 
+async function waitUntil(condition: () => boolean, description: string, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`)
+    await Bun.sleep(5)
+  }
+}
+
 const TOKEN = "{{SECRET_q7m2v4x8}}"
+
+async function waitUntil(condition: () => boolean, description: string, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`)
+    await Bun.sleep(5)
+  }
+}
 
 let server: RunningServer | undefined
 let browser: Peer | undefined
@@ -69,6 +86,152 @@ describe("extension connection", () => {
     expect(left).toMatchObject({ instanceId: "extension-instance" })
   })
 
+  test("a relayed completion request reaches onRequest, and an answer goes back to the browser", async () => {
+    server = startServer({
+      token: TOKEN,
+      hostname: "127.0.0.1",
+      port: 0,
+      logLevel: "silent",
+    })
+
+    browser = await openPeer(`ws://127.0.0.1:${server.port}/`, { Origin: server.origin })
+    browser.send({ v: 1, type: "hello", role: "web", protocol: { min: 1, max: 1 } })
+    await browser.waitFor("tree.snapshot")
+
+    const relayed: string[] = []
+    connection = new ExtensionConnection({
+      server: `ws://127.0.0.1:${server.port}`,
+      token: TOKEN,
+      hello: {
+        instanceId: "completion-instance",
+        machine: { id: "machine-1", name: "workstation" },
+        cwd: { path: "/home/dev/project", label: "~/project" },
+        name: "completion",
+      },
+      onRequest: (frame) => {
+        relayed.push(frame.type)
+        if (frame.type !== "completion.query") return
+        connection?.sendFrame({
+          v: 1,
+          type: "completion.results",
+          requestId: String(frame.requestId),
+          items: [{ path: "src/main.ts", label: "main.ts", isDirectory: false }],
+          truncated: false,
+        })
+      },
+    })
+    connection.start()
+    await browser.waitFor("instance.joined")
+
+    browser.send({ v: 1, type: "completion.query", instanceId: "completion-instance", requestId: "q1", prefix: "src" })
+    const results = await browser.waitFor("completion.results")
+    expect(relayed).toEqual(["completion.query"])
+    expect(results).toMatchObject({ instanceId: "completion-instance", requestId: "q1" })
+  })
+
+  test("a cut socket dials again with the same instance id and resumes heartbeats", async () => {
+    interface Accepted {
+      close(code?: number, reason?: string): void
+    }
+    const hellos: Envelope[] = []
+    const heartbeats: number[] = []
+    const accepted: Accepted[] = []
+
+    // A server stand-in, so the test can cut the socket the way a network does.
+    const double = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request, bunServer) {
+        if (bunServer.upgrade(request, { data: {} })) return
+        return new Response("Expected WebSocket", { status: 426 })
+      },
+      websocket: {
+        open(socket) {
+          accepted.push(socket)
+        },
+        message(_socket, message) {
+          const frame = JSON.parse(String(message)) as Envelope
+          if (frame.type === "hello") hellos.push(frame)
+          if (frame.type === "heartbeat") heartbeats.push(Date.now())
+        },
+        close() {},
+      },
+    })
+
+    try {
+      connection = new ExtensionConnection({
+        server: `ws://127.0.0.1:${double.port}`,
+        token: TOKEN,
+        reconnectMs: 20,
+        heartbeatMs: 20,
+        hello: {
+          instanceId: "reconnect-instance",
+          machine: { id: "machine-1", name: "workstation" },
+          cwd: { path: "/home/dev/project", label: "~/project" },
+          name: "reconnect",
+        },
+      })
+      connection.start()
+      await waitUntil(() => hellos.length === 1, "the first hello")
+      expect(hellos[0]).toMatchObject({ role: "extension", instanceId: "reconnect-instance" })
+
+      // The server goes away without a goodbye; the extension must not vanish.
+      accepted[0].close(1001, "going_away")
+
+      await waitUntil(() => hellos.length === 2, "the reconnected hello")
+      expect(hellos[1]).toMatchObject({ role: "extension", instanceId: "reconnect-instance" })
+
+      const before = heartbeats.length
+      await waitUntil(() => heartbeats.length > before, "a heartbeat on the new socket")
+
+      connection.close("test_done")
+      await Bun.sleep(60)
+      expect(hellos).toHaveLength(2)
+    } finally {
+      await double.stop(true)
+    }
+  })
+
+  test("a server that refuses the protocol is never retried", async () => {
+    let hellos = 0
+    const double = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request, bunServer) {
+        if (bunServer.upgrade(request, { data: {} })) return
+        return new Response("Expected WebSocket", { status: 426 })
+      },
+      websocket: {
+        open(socket) {
+          socket.close(4406, "protocol_unsupported")
+        },
+        message() {
+          hellos += 1
+        },
+        close() {},
+      },
+    })
+
+    try {
+      connection = new ExtensionConnection({
+        server: `ws://127.0.0.1:${double.port}`,
+        token: TOKEN,
+        reconnectMs: 20,
+        hello: {
+          instanceId: "refused-instance",
+          machine: { id: "machine-1", name: "workstation" },
+          cwd: { path: "/home/dev/project", label: "~/project" },
+          name: "refused",
+        },
+      })
+      connection.start()
+      await Bun.sleep(100)
+      expect(hellos).toBe(0)
+    } finally {
+      await double.stop(true)
+    }
+  })
+
   test("heartbeats keep the instance live past the stale window", async () => {
     server = startServer({
       token: TOKEN,
@@ -99,5 +262,91 @@ describe("extension connection", () => {
 
     await Bun.sleep(300)
     expect(browser.messages.some((message) => message.type === "instance.stale")).toBe(false)
+  })
+
+  test("a frame over the threshold is reassembled before it reaches onCommand", async () => {
+    server = startServer({
+      token: TOKEN,
+      hostname: "127.0.0.1",
+      port: 0,
+      logLevel: "silent",
+    })
+
+    browser = await openPeer(`ws://127.0.0.1:${server.port}/`, { Origin: server.origin })
+    browser.send({ v: 1, type: "hello", role: "web", protocol: { min: 1, max: 1 } })
+    await browser.waitFor("tree.snapshot")
+
+    const commands: Envelope[] = []
+    connection = new ExtensionConnection({
+      server: `ws://127.0.0.1:${server.port}`,
+      token: TOKEN,
+      hello: {
+        instanceId: "chunked-command-instance",
+        machine: { id: "machine-1", name: "workstation" },
+        cwd: { path: "/home/dev/project", label: "~/project" },
+        name: "chunked",
+      },
+      onCommand: (frame) => commands.push(frame),
+    })
+    connection.start()
+    await browser.waitFor("instance.joined")
+
+    const attachment = "a".repeat(300_000)
+    browser.send({
+      v: 1,
+      type: "cmd.prompt",
+      instanceId: "chunked-command-instance",
+      requestId: "large-command",
+      text: "look",
+      expand: true,
+      attachments: [{ type: "image", data: attachment, mimeType: "image/png" }],
+    })
+
+    await waitUntil(() => commands.length > 0, "the chunked command")
+    const relayed = commands[0] as Envelope & { attachments: Array<{ data: string }> }
+    expect(relayed.requestId).toBe("large-command")
+    expect(relayed.attachments[0]!.data.length).toBe(attachment.length)
+  })
+
+  test("an event over the threshold is split on the wire and reassembled by the browser", async () => {
+    server = startServer({
+      token: TOKEN,
+      hostname: "127.0.0.1",
+      port: 0,
+      logLevel: "silent",
+    })
+
+    browser = await openPeer(`ws://127.0.0.1:${server.port}/`, { Origin: server.origin })
+    browser.send({ v: 1, type: "hello", role: "web", protocol: { min: 1, max: 1 } })
+    await browser.waitFor("tree.snapshot")
+
+    connection = new ExtensionConnection({
+      server: `ws://127.0.0.1:${server.port}`,
+      token: TOKEN,
+      hello: {
+        instanceId: "chunked-event-instance",
+        machine: { id: "machine-1", name: "workstation" },
+        cwd: { path: "/home/dev/project", label: "~/project" },
+        name: "chunked-event",
+      },
+    })
+    connection.start()
+    await browser.waitFor("instance.joined")
+
+    const text = "b".repeat(300_000)
+    connection.sendEvent({
+      v: 1,
+      type: "session.message",
+      record: {
+        kind: "message",
+        role: "assistant",
+        at: 1,
+        blocks: [{ type: "text", text }],
+      },
+    })
+
+    const frame = await browser.waitFor("session.message", 5000)
+    const record = frame.record as { blocks: Array<{ text: string }> }
+    expect(record.blocks[0]!.text.length).toBe(text.length)
   })
 })

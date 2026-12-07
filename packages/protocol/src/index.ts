@@ -240,6 +240,202 @@ export const resErrorSchema = Type.Object(
 )
 
 /**
+ * The session lifecycle a browser may drive on a running pi: `/new`, `/resume`,
+ * `/tree`, `/fork`, `/clone`, `/reload` and `/quit`. Each is a structured
+ * command — never text — because pi's built-in commands do not execute when
+ * sent as a prompt.
+ */
+export const sessionActionSchema = Type.Union([
+  Type.Literal("new"),
+  Type.Literal("resume"),
+  Type.Literal("tree"),
+  Type.Literal("fork"),
+  Type.Literal("clone"),
+  Type.Literal("reload"),
+  Type.Literal("quit"),
+])
+
+/** The field a lifecycle action must name to have anything to act on. */
+export type SessionTargetField = "sessionPath" | "entryId"
+
+/**
+ * Which target an action names, or undefined when it needs none. `/resume`
+ * switches to a session file; `/tree`, `/fork` and `/clone` move to an entry.
+ */
+export function sessionTargetField(action: SessionAction): SessionTargetField | undefined {
+  if (action === "resume") return "sessionPath"
+  if (action === "tree" || action === "fork" || action === "clone") return "entryId"
+  return undefined
+}
+
+/** True when the action needs a target the command does not carry. */
+export function sessionTargetMissing(command: {
+  action: SessionAction
+  sessionPath?: string
+  entryId?: string
+}): boolean {
+  const field = sessionTargetField(command.action)
+  if (!field) return false
+  return !command[field]
+}
+
+const lifecycleFields: SessionPayload = {
+  requestId: Type.String(),
+  action: sessionActionSchema,
+  /** The session file `/resume` switches to. */
+  sessionPath: Type.Optional(Type.String()),
+  /** The entry `/tree` moves to and `/fork` or `/clone` branch from. */
+  entryId: Type.Optional(Type.String()),
+}
+
+/** A lifecycle command from the browser hop: it names the instance it acts on. */
+export const cmdSessionRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("cmd.session"),
+    instanceId: Type.String(),
+    ...lifecycleFields,
+  },
+  { additionalProperties: false },
+)
+
+/** The same command on the extension hop: the socket is the instance. */
+export const cmdSessionSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("cmd.session"), ...lifecycleFields },
+  { additionalProperties: false },
+)
+
+const lifecycleOutcomeFields: SessionPayload = {
+  requestId: Type.String(),
+  ok: Type.Literal(true),
+  action: sessionActionSchema,
+  /** pi refused the replacement (an extension or hook cancelled it); nothing moved. */
+  cancelled: Type.Boolean(),
+}
+
+/** What the extension reports about a lifecycle action, before the server stamps it. */
+export const resSessionEventSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("res.session"), ...lifecycleOutcomeFields },
+  { additionalProperties: false },
+)
+
+export const resSessionSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("res.session"),
+    instanceId: Type.String(),
+    ...lifecycleOutcomeFields,
+  },
+  { additionalProperties: false },
+)
+
+/**
+ * One session a `/resume` picker can switch to. `name` is pi's own session
+ * name; an unnamed session is null and the picker shows `firstMessage` instead.
+ */
+export const sessionSummarySchema = Type.Object(
+  {
+    path: Type.String(),
+    name: Type.Union([Type.String(), Type.Null()]),
+    firstMessage: Type.String(),
+    modifiedAt: Type.Integer(),
+    messageCount: Type.Integer(),
+  },
+  { additionalProperties: false },
+)
+
+const sessionListFields: SessionPayload = {
+  requestId: Type.String(),
+  sessions: Type.Array(sessionSummarySchema),
+}
+
+/** A browser asks for the sessions `/resume` can switch to on this machine. */
+export const cmdSessionListRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("cmd.session_list"),
+    instanceId: Type.String(),
+    requestId: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
+export const cmdSessionListSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("cmd.session_list"), requestId: Type.String() },
+  { additionalProperties: false },
+)
+
+export const resSessionListEventSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("res.session_list"), ...sessionListFields },
+  { additionalProperties: false },
+)
+
+export const resSessionListSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("res.session_list"),
+    instanceId: Type.String(),
+    ...sessionListFields,
+  },
+  { additionalProperties: false },
+)
+
+/**
+ * One entry of the session tree a `/tree` picker moves around in. `depth` is how
+ * deep the entry sits in pi's tree, so a picker can indent a branch; `preview`
+ * is the text a person recognises the entry by, capped by the extension.
+ */
+export const sessionTreeEntrySchema = Type.Object(
+  {
+    entryId: Type.String(),
+    parentId: Type.Union([Type.String(), Type.Null()]),
+    kind: Type.String(),
+    role: Type.Union([Type.String(), Type.Null()]),
+    depth: Type.Integer({ minimum: 0 }),
+    preview: Type.String(),
+    at: Type.Integer(),
+  },
+  { additionalProperties: false },
+)
+
+const sessionTreeFields: SessionPayload = {
+  requestId: Type.String(),
+  leafId: Type.Union([Type.String(), Type.Null()]),
+  entries: Type.Array(sessionTreeEntrySchema),
+}
+
+/** A browser asks for the session tree `/tree`, `/fork` and `/clone` pick from. */
+export const cmdSessionTreeRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("cmd.session_tree"),
+    instanceId: Type.String(),
+    requestId: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
+export const cmdSessionTreeSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("cmd.session_tree"), requestId: Type.String() },
+  { additionalProperties: false },
+)
+
+export const resSessionTreeEventSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("res.session_tree"), ...sessionTreeFields },
+  { additionalProperties: false },
+)
+
+export const resSessionTreeSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("res.session_tree"),
+    instanceId: Type.String(),
+    ...sessionTreeFields,
+  },
+  { additionalProperties: false },
+)
+
+/**
  * The `piswitch:origin` marker persists which window sent one user message.
  * It is metadata in the session file: written after the user entry exists and
  * naming that entry, and never projected as a transcript record (#16 reads it).
@@ -753,6 +949,144 @@ export const historyBlobErrorFrameSchema = historyReplyFrameSchema("history.blob
   code: historyErrorCodeSchema,
 })
 
+/**
+ * Composer completion: the bounded lists a machine pushes and the unbounded
+ * file walk the browser queries.
+ *
+ * The lists are per instance and bounded (a few dozen commands, the model
+ * catalogue, pi's thinking levels), so they travel as one pushed frame. Files
+ * are unbounded and change without an event, so the browser asks per keystroke
+ * and the machine answers from `fd` under the instance's working directory.
+ */
+
+/** What a slash command is: one of pi's discovered kinds, or a pi built-in. */
+export const completionCommandKindSchema = Type.Union([
+  Type.Literal("extension"),
+  Type.Literal("prompt"),
+  Type.Literal("skill"),
+  Type.Literal("builtin"),
+])
+
+/**
+ * One `/` entry. A built-in this PiSwitch cannot execute stays in the list with
+ * `available: false` and a description saying why, so the browser refuses it
+ * with that reason instead of hard-coding pi's command names.
+ */
+export const completionCommandSchema = Type.Object(
+  {
+    name: Type.String(),
+    kind: completionCommandKindSchema,
+    description: Type.String(),
+    argumentHint: Type.Optional(Type.String()),
+    available: Type.Boolean(),
+  },
+  { additionalProperties: false },
+)
+
+export const completionModelSchema = Type.Object(
+  {
+    provider: Type.String(),
+    id: Type.String(),
+    name: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
+/** One `@` entry: a path under the working directory, relative and display-ready. */
+export const completionFileItemSchema = Type.Object(
+  {
+    path: Type.String(),
+    label: Type.String(),
+    isDirectory: Type.Boolean(),
+  },
+  { additionalProperties: false },
+)
+
+const completionListFields: SessionPayload = {
+  commands: Type.Array(completionCommandSchema),
+  models: Type.Array(completionModelSchema),
+  thinkingLevels: Type.Array(Type.String()),
+}
+
+/** The extension writes the lists: the socket is the instance, so no ids. */
+export const completionListEventSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("completion.list"), ...completionListFields },
+  { additionalProperties: false },
+)
+
+/** The server fans the same lists out stamped with the instance and a seq. */
+export const completionListSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("completion.list"),
+    seq: Type.Integer(),
+    instanceId: Type.String(),
+    ...completionListFields,
+  },
+  { additionalProperties: false },
+)
+
+/**
+ * A browser asks the selected instance for its lists: on subscribe and on an
+ * instance switch. The instance answers with one `completion.list` push.
+ */
+export const completionListRequestSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("completion.list"), instanceId: Type.String() },
+  { additionalProperties: false },
+)
+
+/** The same ask on the extension hop: the socket is the instance. */
+export const completionListRelaySchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("completion.list") },
+  { additionalProperties: false },
+)
+
+const completionQueryFields: SessionPayload = {
+  requestId: Type.String(),
+  /** What was typed after `@` (or after `@"`), relative to the working directory. */
+  prefix: Type.String(),
+}
+
+/** A browser's `@` query: one instance walks its working directory for it. */
+export const completionQueryRequestSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("completion.query"),
+    instanceId: Type.String(),
+    ...completionQueryFields,
+  },
+  { additionalProperties: false },
+)
+
+/** The same query on the extension hop: the socket is the instance. */
+export const completionQueryRelaySchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("completion.query"), ...completionQueryFields },
+  { additionalProperties: false },
+)
+
+const completionResultsFields: SessionPayload = {
+  requestId: Type.String(),
+  items: Type.Array(completionFileItemSchema),
+  /** The walk had more matches than it returned. */
+  truncated: Type.Boolean(),
+}
+
+/** The extension answers a query: the server stamps the instance on the way back. */
+export const completionResultsEventSchema = Type.Object(
+  { v: Type.Literal(PROTOCOL_VERSION), type: Type.Literal("completion.results"), ...completionResultsFields },
+  { additionalProperties: false },
+)
+
+export const completionResultsSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("completion.results"),
+    instanceId: Type.String(),
+    ...completionResultsFields,
+  },
+  { additionalProperties: false },
+)
+
 export type Cwd = Static<typeof cwdSchema>
 export type Machine = Static<typeof machineSchema>
 export type InstanceState = Static<typeof instanceStateSchema>
@@ -812,6 +1146,41 @@ export type HistoryReply =
   | HistoryBlobReply
   | HistoryBlobErrorReply
 
+export type SessionAction = Static<typeof sessionActionSchema>
+export type SessionSummary = Static<typeof sessionSummarySchema>
+export type SessionTreeEntry = Static<typeof sessionTreeEntrySchema>
+export type CmdSessionRequest = Static<typeof cmdSessionRequestSchema>
+export type CmdSession = Static<typeof cmdSessionSchema>
+export type ResSessionEvent = Static<typeof resSessionEventSchema>
+export type ResSession = Static<typeof resSessionSchema>
+export type CmdSessionListRequest = Static<typeof cmdSessionListRequestSchema>
+export type CmdSessionList = Static<typeof cmdSessionListSchema>
+export type ResSessionListEvent = Static<typeof resSessionListEventSchema>
+export type ResSessionList = Static<typeof resSessionListSchema>
+export type CmdSessionTreeRequest = Static<typeof cmdSessionTreeRequestSchema>
+export type CmdSessionTree = Static<typeof cmdSessionTreeSchema>
+export type ResSessionTreeEvent = Static<typeof resSessionTreeEventSchema>
+export type ResSessionTree = Static<typeof resSessionTreeSchema>
+
+export type CompletionCommandKind = Static<typeof completionCommandKindSchema>
+export type CompletionCommand = Static<typeof completionCommandSchema>
+export type CompletionModel = Static<typeof completionModelSchema>
+export type CompletionFileItem = Static<typeof completionFileItemSchema>
+export type CompletionListEvent = Static<typeof completionListEventSchema>
+export type CompletionList = Static<typeof completionListSchema>
+export type CompletionListRequest = Static<typeof completionListRequestSchema>
+export type CompletionListRelay = Static<typeof completionListRelaySchema>
+export type CompletionQueryRequest = Static<typeof completionQueryRequestSchema>
+export type CompletionQueryRelay = Static<typeof completionQueryRelaySchema>
+export type CompletionResultsEvent = Static<typeof completionResultsEventSchema>
+export type CompletionResults = Static<typeof completionResultsSchema>
+
+/** What a browser asks a machine to do by relayed request. */
+export type CompletionRequest = CompletionListRelay | CompletionQueryRelay
+
+/** Every request the server relays onto an extension socket. */
+export type RelayedRequest = HistoryRequest | CompletionRequest
+
 export type PromptDisposition = Static<typeof promptDispositionSchema>
 export type StreamingBehavior = Static<typeof streamingBehaviorSchema>
 export type PromptAttachment = Static<typeof promptAttachmentSchema>
@@ -828,10 +1197,13 @@ export type ResError = Static<typeof resErrorSchema>
 export type OriginMarker = Static<typeof originMarkerSchema>
 
 /** A command relayed from the browser hop to an extension socket. */
-export type CommandFrame = CmdPrompt | CmdAbort
+export type CommandFrame = CmdPrompt | CmdAbort | CmdSession | CmdSessionList | CmdSessionTree
 
 /** A response relayed from an extension socket back to the browser that asked. */
-export type ResponseFrame = ResPrompt | ResAbort | ResError
+export type ResponseFrame = ResPrompt | ResAbort | ResError | ResSession | ResSessionList | ResSessionTree
+
+/** A command a browser writes and the server relays: the browser hop carries the instance. */
+export type CommandRequest = CmdPromptRequest | CmdAbortRequest | CmdSessionRequest | CmdSessionListRequest | CmdSessionTreeRequest
 
 /**
  * The plugin family: `<capability>.<phase>` frames the server relays without
@@ -1130,6 +1502,8 @@ export type ServerFrame =
   | HistoryBlobErrorFrame
   | PluginFrameUnion
   | PluginListPendingFrame
+  | CompletionList
+  | CompletionResults
 
 /** Every plugin event a browser may write. */
 export type PluginClientFrame = PluginInteractionAnswerRequest | PluginListPendingRequest
@@ -1153,12 +1527,13 @@ export type ClientFrame =
   | HelloExtension
   | Heartbeat
   | InstanceUpdateRequest
-  | CmdPromptRequest
-  | CmdAbortRequest
+  | CommandRequest
   | HistorySubscribe
   | HistoryPageRequest
   | HistoryBlobRequest
   | PluginClientFrame
+  | CompletionListRequest
+  | CompletionQueryRequest
 
 /**
  * Every frame an extension may write. Session events and plugin events only;
@@ -1172,6 +1547,11 @@ export type ExtensionFrame =
   | ResAbortEvent
   | ResErrorEvent
   | PluginExtensionFrame
+  | ResSessionEvent
+  | ResSessionListEvent
+  | ResSessionTreeEvent
+  | CompletionListEvent
+  | CompletionResultsEvent
 
 /** The fields every wire frame shares. Unknown fields are allowed when reading. */
 export interface Envelope {
@@ -1264,6 +1644,151 @@ export function readFrame(raw: string | Uint8Array): FrameRead {
   }
 
   return { ok: true, frame: frame as Envelope }
+}
+
+/**
+ * Transport hardening: a serialised frame above this many bytes is split into
+ * `chunk.start` / `chunk.part` frames before it crosses either hop, and put back
+ * together before the reader parses it. The threshold is a property of the
+ * transport, not of a family, so a history page, a snapshot and an opaque
+ * plugin payload are treated alike.
+ */
+export const CHUNK_FRAME_THRESHOLD_BYTES = 262_144
+
+/** The most UTF-8 bytes one `chunk.part.data` string carries. */
+export const CHUNK_PART_MAX_BYTES = 65_536
+
+export const chunkStartSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("chunk.start"),
+    chunkId: Type.String(),
+    total: Type.Integer({ minimum: 1 }),
+  },
+  { additionalProperties: false },
+)
+
+export const chunkPartSchema = Type.Object(
+  {
+    v: Type.Literal(PROTOCOL_VERSION),
+    type: Type.Literal("chunk.part"),
+    chunkId: Type.String(),
+    index: Type.Integer({ minimum: 0 }),
+    data: Type.String(),
+  },
+  { additionalProperties: false },
+)
+
+export type ChunkStart = Static<typeof chunkStartSchema>
+export type ChunkPart = Static<typeof chunkPartSchema>
+export type ChunkFrame = ChunkStart | ChunkPart
+
+export function isChunkFrame(frame: Envelope): boolean {
+  return frame.type === "chunk.start" || frame.type === "chunk.part"
+}
+
+function utf8Length(char: string): number {
+  const code = char.codePointAt(0) ?? 0
+  if (code < 0x80) return 1
+  if (code < 0x800) return 2
+  if (code < 0x10000) return 3
+  return 4
+}
+
+/** Split text on code-point boundaries so no part exceeds `maxBytes` of UTF-8. */
+function splitTextByBytes(text: string, maxBytes: number): string[] {
+  const parts: string[] = []
+  let current = ""
+  let currentBytes = 0
+
+  for (const char of text) {
+    const size = utf8Length(char)
+    if (currentBytes + size > maxBytes) {
+      parts.push(current)
+      current = ""
+      currentBytes = 0
+    }
+    current += char
+    currentBytes += size
+  }
+  if (current.length > 0) parts.push(current)
+  return parts
+}
+
+/**
+ * Challenge one serialised frame: return just that frame when it fits in one
+ * message, otherwise its `chunk.start` and parts. The same function runs on
+ * both hops, so either end can read what the other wrote.
+ */
+export function chunkEncodedFrame(encoded: string, chunkId: string = crypto.randomUUID()): string[] {
+  if (new TextEncoder().encode(encoded).length <= CHUNK_FRAME_THRESHOLD_BYTES) return [encoded]
+
+  const parts = splitTextByBytes(encoded, CHUNK_PART_MAX_BYTES)
+  const frames: ChunkFrame[] = [
+    { v: PROTOCOL_VERSION, type: "chunk.start", chunkId, total: parts.length },
+    ...parts.map((data, index) => ({
+      v: PROTOCOL_VERSION,
+      type: "chunk.part" as const,
+      chunkId,
+      index,
+      data,
+    })),
+  ]
+  return frames.map((frame) => JSON.stringify(frame))
+}
+
+/** The wire frames for one logically-serialised frame. */
+export function encodeChunked(frame: unknown): string[] {
+  return chunkEncodedFrame(JSON.stringify(frame))
+}
+
+interface PendingChunk {
+  total: number
+  parts: Map<number, string>
+}
+
+/**
+ * Puts `chunk.*` frames back together before the reader parses them. Non-chunk
+ * frames pass straight through, so callers use one path for every message.
+ */
+export class ChunkAssembler {
+  readonly #pending = new Map<string, PendingChunk>()
+
+  /** Null means a chunk is still missing; otherwise this is the completed frame. */
+  accept(frame: Envelope): FrameRead | null {
+    if (!isChunkFrame(frame)) return { ok: true, frame }
+
+    if (frame.type === "chunk.start") {
+      if (!checkRead(chunkStartSchema, frame)) return { ok: false, code: "invalid_envelope" }
+      const start = frame as ChunkStart
+      this.#pending.set(start.chunkId, { total: start.total, parts: new Map() })
+      return null
+    }
+
+    if (!checkRead(chunkPartSchema, frame)) return { ok: false, code: "invalid_envelope" }
+    const part = frame as ChunkPart
+    const pending = this.#pending.get(part.chunkId)
+    if (!pending || part.index >= pending.total) return { ok: false, code: "invalid_envelope" }
+
+    pending.parts.set(part.index, part.data)
+    if (pending.parts.size < pending.total) return null
+
+    this.#pending.delete(part.chunkId)
+    const encoded = Array.from({ length: pending.total }, (_, index) => pending.parts.get(index)).join("")
+    return readFrame(encoded)
+  }
+
+  /** Drop partial messages, for instance when the peer that was writing them closes. */
+  clear(): void {
+    this.#pending.clear()
+  }
+}
+
+/** Read one incoming message, reassembling chunks first. Null while one is incomplete. */
+export function readIncoming(raw: string | Uint8Array, assembler: ChunkAssembler): FrameRead | null {
+  const read = readFrame(raw)
+  if (!read.ok) return read
+  return assembler.accept(read.frame)
 }
 
 /** A protocol range is compatible when it contains this package's v1. */

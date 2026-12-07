@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto"
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
-import { PROTOCOL_VERSION, type Envelope } from "@piswitch/protocol"
+import { PROTOCOL_VERSION, type Envelope, type SessionSummary } from "@piswitch/protocol"
+import { LIFECYCLE_COMMAND, createCommandContextRelay } from "./command-context"
 import { CommandBridge } from "./commands"
+import { CompletionBridge, supportedThinkingLevels } from "./completion"
 import { ExtensionConnection } from "./connection"
 import { configFile, loadOrCreateConfig, resolveToken } from "./config"
 import { HistoryBridge, committedEntryId, headEvent } from "./history"
 import { cwdDescriptor, defaultInstanceName } from "./identity"
 import { InteractionBridge } from "./interaction"
+import { LifecycleBridge, projectSessionTree, type SessionTreeNode } from "./lifecycle"
 import { SessionBridge } from "./session-bridge"
 
 function note(message: string): void {
@@ -45,14 +48,44 @@ function userEntryAfter(
   return undefined
 }
 
+/** pi's session list as the `/resume` picker draws it. */
+function sessionSummary(info: {
+  path: string
+  name?: string
+  firstMessage: string
+  modified: Date
+  messageCount: number
+}): SessionSummary {
+  return {
+    path: info.path,
+    name: info.name ?? null,
+    firstMessage: info.firstMessage,
+    modifiedAt: info.modified.getTime(),
+    messageCount: info.messageCount,
+  }
+}
+
 export default function piSwitch(pi: ExtensionAPI) {
   let connection: ExtensionConnection | undefined
   let bridge: SessionBridge | undefined
   let commands: CommandBridge | undefined
   let history: HistoryBridge | undefined
   let interactions: InteractionBridge | undefined
+  let lifecycle: LifecycleBridge | undefined
+  let completion: CompletionBridge | undefined
   /** The live context of the bound session: where `history.page` reads from. */
   let sessionContext: ExtensionContext | undefined
+
+  // Registered once per load, because pi hands session control to a command
+  // handler only: the browser's lifecycle actions are parked in the relay and
+  // executed by this extension's own command (#24).
+  const commandContext = createCommandContextRelay({
+    sendUserMessage: (text, options) => pi.sendUserMessage(text, options),
+  })
+  pi.registerCommand(LIFECYCLE_COMMAND, {
+    description: "PiSwitch: run a session lifecycle action the browser asked for",
+    handler: (_args, command) => commandContext.handle(command),
+  })
 
   const closeConnection = (reason: string) => {
     interactions?.handleSessionShutdown()
@@ -62,6 +95,8 @@ export default function piSwitch(pi: ExtensionAPI) {
     commands = undefined
     history = undefined
     interactions = undefined
+    lifecycle = undefined
+    completion = undefined
   }
 
   const announceName = (ctx: ExtensionContext, name: string | undefined) => {
@@ -129,14 +164,21 @@ export default function piSwitch(pi: ExtensionAPI) {
         cwd: cwdDescriptor(ctx.cwd),
         name,
       },
-      onCommand: (frame) => commands?.handleFrame(frame),
+      onCommand: (frame) => {
+        commands?.handleFrame(frame)
+        void lifecycle?.handleFrame(frame)
+      },
       onLog: note,
-      onOpen: () => announceHead(ctx),
+      onOpen: () => {
+        announceHead(ctx)
+        completion?.push()
+      },
       onRequest: (frame: Envelope) => {
         if (frame.type === "plugin.listPending") {
           interactions?.handleListPending(frame, String(frame.requestId))
           return
         }
+        if (completion?.handle(frame)) return
         history?.handle(frame)
       },
     })
@@ -170,10 +212,60 @@ export default function piSwitch(pi: ExtensionAPI) {
       send: (frame) => established.sendFrame(frame),
     })
     interactions.handleSessionStart()
+    lifecycle = new LifecycleBridge({
+      target: {
+        // Session control exists on pi's command context only; the relay parks
+        // the action until pi runs this extension's command (#24).
+        newSession: () => commandContext.run((command) => command.newSession()),
+        switchSession: (sessionPath) => commandContext.run((command) => command.switchSession(sessionPath)),
+        navigateTree: (entryId) => commandContext.run((command) => command.navigateTree(entryId)),
+        fork: (entryId, position) => commandContext.run((command) => command.fork(entryId, { position })),
+        reload: () => commandContext.run((command) => command.reload()),
+        // `shutdown` needs no command context, and pi defers it until the run settles.
+        shutdown: () => ctx.shutdown(),
+        listSessions: async () => {
+          const { SessionManager } = await import("@earendil-works/pi-coding-agent")
+          const sessions = await SessionManager.list(ctx.cwd)
+          return sessions.map(sessionSummary)
+        },
+        sessionTree: () => {
+          const manager = sessionContext?.sessionManager
+          return projectSessionTree((manager?.getTree() ?? []) as SessionTreeNode[], manager?.getLeafId() ?? null)
+        },
+      },
+      send: (frame) => established.sendFrame(frame),
+    })
+    completion = new CompletionBridge({
+      source: {
+        commands: () =>
+          pi.getCommands().map((command) => ({
+            name: command.name,
+            kind: command.source,
+            description: command.description ?? "",
+            available: true,
+          })),
+        models: () =>
+          ctx.modelRegistry.getAvailable().map((model) => ({
+            provider: model.provider,
+            id: model.id,
+            name: model.name,
+          })),
+        thinkingLevels: () => supportedThinkingLevels(ctx.model),
+        cwd: () => sessionContext?.cwd ?? ctx.cwd,
+      },
+      send: (frame) => established.sendFrame(frame),
+    })
   })
 
   pi.on("session_info_changed", (event, ctx) => {
     announceName(ctx, event.name)
+  })
+
+  // pi re-discovers extensions, templates and skills on startup and on
+  // `/reload`; the same reload re-reads settings, so the bounded lists are
+  // rebuilt and pushed again rather than cached on the server.
+  pi.on("resources_discover", () => {
+    completion?.push()
   })
 
   pi.on("session_shutdown", () => {

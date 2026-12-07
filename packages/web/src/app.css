@@ -702,6 +702,45 @@ html {
   font-size: var(--text-xs);
 }
 
+.completion-popup {
+  margin: 0;
+  padding: 0.25rem;
+  list-style: none;
+  max-height: 14rem;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+}
+
+.completion-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.completion-item[data-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.completion-label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.completion-description {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .composer-input {
   width: 100%;
   min-height: 3.25rem;
@@ -770,4 +809,185 @@ html {
 .origin-tag[data-origin="web"] {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+/*
+ * The session lifecycle: one command row in the pane header, and one sheet that
+ * either confirms the consequence or offers the choice pi needs.
+ */
+.lifecycle-commands {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-left: auto;
+}
+
+.lifecycle-command {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  padding: 0.25rem 0.55rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.lifecycle-command:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.lifecycle-command[data-tone="danger"] {
+  border-color: color-mix(in oklab, var(--danger) 35%, var(--border-subtle));
+  color: var(--danger);
+}
+
+.lifecycle-name {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.lifecycle-label {
+  color: var(--text-muted);
+}
+
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(12, 14, 18, 0.42);
+}
+
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: min(32rem, 100%);
+  max-height: min(32rem, 90vh);
+  overflow: auto;
+  padding: 1.1rem 1.25rem 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.sheet-title {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.sheet-target {
+  margin: 0;
+  padding: 0.4rem 0.6rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.sheet-body {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.sheet-status {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.sheet-status[data-tone="error"] {
+  color: var(--danger);
+}
+
+.sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.sheet-cancel,
+.sheet-confirm {
+  padding: 0.4rem 0.85rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.sheet-confirm[data-tone="primary"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.sheet-confirm[data-tone="danger"] {
+  border-color: color-mix(in oklab, var(--danger) 45%, var(--border-strong));
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.picker-option {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  width: 100%;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.picker-option:hover,
+.picker-option:focus-visible {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.picker-label {
+  font-size: var(--text-sm);
+}
+
+.picker-detail {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+/* The tree keeps the explanation when a command took the reader's instance away. */
+.tree-notice {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.8rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
 }

@@ -62,5 +62,9 @@ export function dispositionLabel(disposition: PromptDisposition): string {
 
 export function commandErrorLabel(code: string): string {
   if (code === "instance_not_found") return "This instance is no longer live."
+  if (code === "session_target_missing") return "Nothing was chosen, so pi was left alone."
+  if (code === "session_failed") return "pi could not run that on the terminal."
+  if (code === "session_list_failed") return "The session list could not be read on the terminal."
+  if (code === "session_tree_failed") return "The session tree could not be read on the terminal."
   return `The command failed (${code}).`
 }

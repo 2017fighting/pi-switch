@@ -1,18 +1,32 @@
 import { describe, expect, test } from "bun:test"
 import piSwitch from "../src/index"
+import { LIFECYCLE_COMMAND } from "../src/command-context"
 
-/** Captures the subscriptions the factory makes without starting pi. */
-function subscriptions(): string[] {
-  const subscribed: string[] = []
-  const fakePi = {
+interface FakePi {
+  subscribed: string[]
+  commands: Array<{ name: string; description?: string; handler: unknown }>
+}
+
+/** Captures the subscriptions and registrations the factory makes without starting pi. */
+function fakePi(): FakePi {
+  const fake: FakePi = { subscribed: [], commands: [] }
+  const pi = {
     on(event: string, _handler: unknown) {
-      subscribed.push(event)
+      fake.subscribed.push(event)
       return () => {}
     },
+    registerCommand(name: string, options: { description?: string; handler: unknown }) {
+      fake.commands.push({ name, description: options.description, handler: options.handler })
+    },
+    sendUserMessage() {},
     getSessionName: () => "refactor-wire",
   }
-  piSwitch(fakePi as never)
-  return subscribed
+  piSwitch(pi as never)
+  return fake
+}
+
+function subscriptions(): string[] {
+  return fakePi().subscribed
 }
 
 describe("the extension's event wiring", () => {
@@ -51,5 +65,21 @@ describe("the extension's event wiring", () => {
     // A session rename is instance.updated, never a session event.
     expect(subscribed).toContain("session_info_changed")
     expect(subscribed).not.toContain("session.info_changed")
+  })
+})
+
+describe("the lifecycle command pi has to hand session control through", () => {
+  test("it is registered at load, once, and says what it is", () => {
+    const commands = fakePi().commands
+    const lifecycle = commands.filter((command) => command.name === LIFECYCLE_COMMAND)
+
+    expect(lifecycle).toHaveLength(1)
+    expect(lifecycle[0].description).toContain("PiSwitch")
+    expect(typeof lifecycle[0].handler).toBe("function")
+  })
+
+  test("no other terminal command is registered for the browser's commands", () => {
+    // The seven lifecycle actions are wire commands, never prompt text.
+    expect(fakePi().commands.map((command) => command.name)).toEqual([LIFECYCLE_COMMAND])
   })
 })
