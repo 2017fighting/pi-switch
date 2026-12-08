@@ -122,7 +122,7 @@ published to `ghcr.io/2017fighting/pi-switch`:
 docker run --rm -p 127.0.0.1:7777:7777 \
   -e PISWITCH_TOKEN=… \
   -e PISWITCH_ALLOW_ORIGIN=https://piswitch.example.com \
-  ghcr.io/2017fighting/pi-switch:latest
+  ghcr.io/2017fighting/pi-switch:0.1.1
 ```
 
 The container defaults `PISWITCH_HOST=0.0.0.0` and `PISWITCH_PORT=7777` so it is

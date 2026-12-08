@@ -4,7 +4,7 @@ import { homedir, hostname } from "node:os"
 import { join } from "node:path"
 import { startServer, type RunningServer, type ServerOptions } from "./server"
 
-export const SERVER_VERSION = "0.1.0"
+export const SERVER_VERSION = "0.1.1"
 export const DEFAULT_SETUP_SERVER = "ws://127.0.0.1:7777"
 
 export interface StartCliOptions {
