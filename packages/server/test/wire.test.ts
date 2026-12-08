@@ -649,6 +649,76 @@ describe("server wire: commands", () => {
       code: "instance_not_found",
     })
   })
+
+  withServer("an info command crosses both hops without leaking instanceId", {}, async (ctx) => {
+    const browser = await ctx.browser()
+    await browser.waitFor("tree.snapshot")
+    const extension = await ctx.extension()
+    await browser.waitFor("instance.joined")
+
+    browser.send({ v: 1, type: "cmd.info", instanceId: "instance-1", requestId: "info-1", action: "export" })
+    expect(await extension.waitFor("cmd.info")).toEqual({
+      v: 1,
+      type: "cmd.info",
+      requestId: "info-1",
+      action: "export",
+    })
+
+    extension.send({
+      v: 1,
+      type: "res.info",
+      requestId: "info-1",
+      action: "export",
+      ok: true,
+      html: "<!doctype html><p>hi</p>",
+      filename: "session.html",
+    })
+    expect(await browser.waitFor("res.info")).toEqual({
+      v: 1,
+      type: "res.info",
+      instanceId: "instance-1",
+      requestId: "info-1",
+      action: "export",
+      ok: true,
+      html: "<!doctype html><p>hi</p>",
+      filename: "session.html",
+    })
+  })
+
+  withServer("unknown fields on commands and responses are ignored on read and dropped by the relay", {}, async (ctx) => {
+    const browser = await ctx.browser()
+    await browser.waitFor("tree.snapshot")
+    const extension = await ctx.extension()
+    await browser.waitFor("instance.joined")
+
+    browser.send({
+      v: 1,
+      type: "cmd.abort",
+      instanceId: "instance-1",
+      requestId: "abort-extra",
+      extraFutureField: "ignored",
+    })
+    expect(await extension.waitFor("cmd.abort")).toEqual({
+      v: 1,
+      type: "cmd.abort",
+      requestId: "abort-extra",
+    })
+
+    extension.send({
+      v: 1,
+      type: "res.abort",
+      requestId: "abort-extra",
+      ok: true,
+      extraFutureField: "ignored",
+    })
+    expect(await browser.waitFor("res.abort")).toEqual({
+      v: 1,
+      type: "res.abort",
+      instanceId: "instance-1",
+      requestId: "abort-extra",
+      ok: true,
+    })
+  })
 })
 
 describe("server wire: the live queue", () => {

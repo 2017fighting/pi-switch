@@ -5,12 +5,19 @@ import {
   PROTOCOL_CLOSE_CODE,
   checkRead,
   cmdAbortRequestSchema,
-  cmdPromptRequestSchema,
-  cmdSessionListRequestSchema,
-  cmdSessionRequestSchema,
-  cmdSessionTreeRequestSchema,
+  cmdAbortSchema,
   cmdConfigRequestSchema,
+  cmdConfigSchema,
   cmdInfoRequestSchema,
+  cmdInfoSchema,
+  cmdPromptRequestSchema,
+  cmdPromptSchema,
+  cmdSessionListRequestSchema,
+  cmdSessionListSchema,
+  cmdSessionRequestSchema,
+  cmdSessionSchema,
+  cmdSessionTreeRequestSchema,
+  cmdSessionTreeSchema,
   completionListEventSchema,
   completionListRequestSchema,
   completionQueryRelaySchema,
@@ -43,18 +50,6 @@ import {
   resConfigEventSchema,
   resInfoEventSchema,
   sessionEventSchemaFor,
-  type CmdAbort,
-  type CmdAbortRequest,
-  type CmdConfig,
-  type CmdConfigRequest,
-  type CmdInfo,
-  type CmdInfoRequest,
-  type CmdPrompt,
-  type CmdPromptRequest,
-  type CmdSession,
-  type CmdSessionList,
-  type CmdSessionRequest,
-  type CmdSessionTree,
   type CommandFrame,
   type CompletionListEvent,
   type CompletionQueryRelay,
@@ -74,14 +69,7 @@ import {
   type PluginRelay,
   type ProtocolRange,
   type RelayedRequest,
-  type ResAbortEvent,
-  type ResErrorEvent,
-  type ResPromptEvent,
-  type ResSessionEvent,
-  type ResSessionListEvent,
-  type ResConfigEvent,
-  type ResInfoEvent,
-  type ResSessionTreeEvent,
+  type ResponseFrame,
   type ServerFrame,
   type SessionEvent,
 } from "@piswitch/protocol"
@@ -180,6 +168,48 @@ function isAllowedOrigin(request: Request, url: URL, allowOrigins: string[]): bo
 
 function contentType(fileType: string): string {
   return fileType || "application/octet-stream"
+}
+
+type WireSchema = Parameters<typeof checkRead>[0] & { properties?: Record<string, unknown> }
+
+interface CommandRoute {
+  requestSchema: WireSchema
+  commandSchema: WireSchema
+}
+
+const COMMAND_ROUTES: Record<CommandFrame["type"], CommandRoute> = {
+  "cmd.prompt": { requestSchema: cmdPromptRequestSchema, commandSchema: cmdPromptSchema },
+  "cmd.abort": { requestSchema: cmdAbortRequestSchema, commandSchema: cmdAbortSchema },
+  "cmd.session": { requestSchema: cmdSessionRequestSchema, commandSchema: cmdSessionSchema },
+  "cmd.session_list": { requestSchema: cmdSessionListRequestSchema, commandSchema: cmdSessionListSchema },
+  "cmd.session_tree": { requestSchema: cmdSessionTreeRequestSchema, commandSchema: cmdSessionTreeSchema },
+  "cmd.config": { requestSchema: cmdConfigRequestSchema, commandSchema: cmdConfigSchema },
+  "cmd.info": { requestSchema: cmdInfoRequestSchema, commandSchema: cmdInfoSchema },
+}
+
+const RESPONSE_EVENT_SCHEMAS: Record<ResponseFrame["type"], WireSchema> = {
+  "res.prompt": resPromptEventSchema,
+  "res.abort": resAbortEventSchema,
+  "res.error": resErrorEventSchema,
+  "res.session": resSessionEventSchema,
+  "res.session_list": resSessionListEventSchema,
+  "res.session_tree": resSessionTreeEventSchema,
+  "res.config": resConfigEventSchema,
+  "res.info": resInfoEventSchema,
+}
+
+function lookupEntry<T>(table: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+
+/** Copy only properties declared on `schema`, dropping `instanceId` or unknown reader fields. */
+function pickSchemaFields(schema: WireSchema, source: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const key of Object.keys(schema.properties ?? {})) {
+    const value = source[key]
+    if (value !== undefined) out[key] = value
+  }
+  return out
 }
 
 export function startServer(options: ServerOptions): RunningServer {
@@ -476,211 +506,33 @@ export function startServer(options: ServerOptions): RunningServer {
     })
   }
 
-  /** A browser command is relayed to the instance's extension socket, stripped of the id. */
+  /** A browser command is validated, stripped of `instanceId`, and relayed to the owning instance. */
   function handleWebCommand(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
     const reply = socket.data.client
     if (!reply) return
+    const route = lookupEntry(COMMAND_ROUTES, frame.type)
+    if (!route || !checkRead(route.requestSchema, frame)) return
 
-    if (frame.type === "cmd.prompt") {
-      if (!checkRead(cmdPromptRequestSchema, frame)) return
-      const request = frame as unknown as CmdPromptRequest
-      const command: CmdPrompt = {
-        v: 1,
-        type: "cmd.prompt",
-        requestId: request.requestId,
-        text: request.text,
-        expand: true,
-        ...(request.attachments ? { attachments: request.attachments } : {}),
-        ...(request.streamingBehavior ? { streamingBehavior: request.streamingBehavior } : {}),
-      }
-      if (!hub.command(request.instanceId, command, reply)) {
-        rejectVanishedInstance(socket, request.instanceId, request.requestId)
-      }
-      return
-    }
-
-    if (frame.type === "cmd.abort") {
-      if (!checkRead(cmdAbortRequestSchema, frame)) return
-      const request = frame as unknown as CmdAbortRequest
-      const command: CmdAbort = { v: 1, type: "cmd.abort", requestId: request.requestId }
-      if (!hub.command(request.instanceId, command, reply)) {
-        rejectVanishedInstance(socket, request.instanceId, request.requestId)
-      }
-      return
-    }
-
-    if (frame.type === "cmd.session") {
-      if (!checkRead(cmdSessionRequestSchema, frame)) return
-      const request = frame as unknown as CmdSessionRequest
-      const command: CmdSession = {
-        v: 1,
-        type: "cmd.session",
-        requestId: request.requestId,
-        action: request.action,
-        ...(request.sessionPath ? { sessionPath: request.sessionPath } : {}),
-        ...(request.entryId ? { entryId: request.entryId } : {}),
-      }
-      if (!hub.command(request.instanceId, command, reply)) {
-        rejectVanishedInstance(socket, request.instanceId, request.requestId)
-      }
-      return
-    }
-
-    if (frame.type === "cmd.session_list") {
-      if (!checkRead(cmdSessionListRequestSchema, frame)) return
-      const request = frame as unknown as CmdSessionListRequest
-      const command: CmdSessionList = { v: 1, type: "cmd.session_list", requestId: request.requestId }
-      if (!hub.command(request.instanceId, command, reply)) {
-        rejectVanishedInstance(socket, request.instanceId, request.requestId)
-      }
-      return
-    }
-
-    if (frame.type === "cmd.session_tree") {
-      if (!checkRead(cmdSessionTreeRequestSchema, frame)) return
-      const request = frame as unknown as CmdSessionTreeRequest
-      const command: CmdSessionTree = { v: 1, type: "cmd.session_tree", requestId: request.requestId }
-      if (!hub.command(request.instanceId, command, reply)) {
-        rejectVanishedInstance(socket, request.instanceId, request.requestId)
-      }
-      return
-    }
-
-    if (frame.type === "cmd.config") {
-      if (!checkRead(cmdConfigRequestSchema, frame)) return
-      const request = frame as unknown as CmdConfigRequest
-      const command: CmdConfig = {
-        v: 1,
-        type: "cmd.config",
-        requestId: request.requestId,
-        action: request.action,
-        ...(request.value ? { value: request.value } : {}),
-        ...(request.instructions ? { instructions: request.instructions } : {}),
-      }
-      if (!hub.command(request.instanceId, command, reply)) {
-        rejectVanishedInstance(socket, request.instanceId, request.requestId)
-      }
-      return
-    }
-
-    if (frame.type === "cmd.info") {
-      if (!checkRead(cmdInfoRequestSchema, frame)) return
-      const request = frame as unknown as CmdInfoRequest
-      const command: CmdInfo = { v: 1, type: "cmd.info", requestId: request.requestId, action: request.action }
-      if (!hub.command(request.instanceId, command, reply)) {
-        rejectVanishedInstance(socket, request.instanceId, request.requestId)
-      }
+    const instanceId = frame.instanceId as string
+    const requestId = frame.requestId as string
+    const command = pickSchemaFields(route.commandSchema, frame) as unknown as CommandFrame
+    if (!hub.command(instanceId, command, reply)) {
+      rejectVanishedInstance(socket, instanceId, requestId)
     }
   }
 
-  /** An extension answer is stamped with its instance and routed to the asking browser. */
+  /** An extension response is validated, stamped with its instance, and routed to the asking browser. */
   function handleExtensionResponse(socket: Bun.ServerWebSocket<SocketData>, frame: Envelope) {
     const instanceId = socket.data.instanceId
     if (!instanceId) return
+    const schema = lookupEntry(RESPONSE_EVENT_SCHEMAS, frame.type)
+    if (!schema || !checkRead(schema, frame)) return
 
-    if (frame.type === "res.prompt") {
-      if (!checkRead(resPromptEventSchema, frame)) return
-      const event = frame as unknown as ResPromptEvent
-      hub.respond({
-        v: 1,
-        type: "res.prompt",
-        instanceId,
-        requestId: event.requestId,
-        ok: true,
-        disposition: event.disposition,
-      })
-      return
-    }
-
-    if (frame.type === "res.abort") {
-      if (!checkRead(resAbortEventSchema, frame)) return
-      const event = frame as unknown as ResAbortEvent
-      hub.respond({ v: 1, type: "res.abort", instanceId, requestId: event.requestId, ok: event.ok })
-      return
-    }
-
-    if (frame.type === "res.error") {
-      if (!checkRead(resErrorEventSchema, frame)) return
-      const event = frame as unknown as ResErrorEvent
-      hub.respond({ v: 1, type: "res.error", instanceId, requestId: event.requestId, code: event.code })
-      return
-    }
-
-    if (frame.type === "res.session") {
-      if (!checkRead(resSessionEventSchema, frame)) return
-      const event = frame as unknown as ResSessionEvent
-      hub.respond({
-        v: 1,
-        type: "res.session",
-        instanceId,
-        requestId: event.requestId,
-        ok: true,
-        action: event.action,
-        cancelled: event.cancelled,
-      })
-      return
-    }
-
-    if (frame.type === "res.session_list") {
-      if (!checkRead(resSessionListEventSchema, frame)) return
-      const event = frame as unknown as ResSessionListEvent
-      hub.respond({
-        v: 1,
-        type: "res.session_list",
-        instanceId,
-        requestId: event.requestId,
-        sessions: event.sessions,
-      })
-      return
-    }
-
-    if (frame.type === "res.session_tree") {
-      if (!checkRead(resSessionTreeEventSchema, frame)) return
-      const event = frame as unknown as ResSessionTreeEvent
-      hub.respond({
-        v: 1,
-        type: "res.session_tree",
-        instanceId,
-        requestId: event.requestId,
-        leafId: event.leafId,
-        entries: event.entries,
-      })
-      return
-    }
-
-    if (frame.type === "res.config") {
-      if (!checkRead(resConfigEventSchema, frame)) return
-      const event = frame as unknown as ResConfigEvent
-      hub.respond({
-        v: 1,
-        type: "res.config",
-        instanceId,
-        requestId: event.requestId,
-        action: event.action,
-        ok: event.ok,
-        ...(event.error !== undefined ? { error: event.error } : {}),
-        ...(event.value !== undefined ? { value: event.value } : {}),
-        ...(event.settingsText !== undefined ? { settingsText: event.settingsText } : {}),
-      })
-      return
-    }
-
-    if (frame.type === "res.info") {
-      if (!checkRead(resInfoEventSchema, frame)) return
-      const event = frame as unknown as ResInfoEvent
-      hub.respond({
-        v: 1,
-        type: "res.info",
-        instanceId,
-        requestId: event.requestId,
-        action: event.action,
-        ok: event.ok,
-        ...(event.error !== undefined ? { error: event.error } : {}),
-        ...(event.text !== undefined ? { text: event.text } : {}),
-        ...(event.html !== undefined ? { html: event.html } : {}),
-        ...(event.filename !== undefined ? { filename: event.filename } : {}),
-      })
-    }
+    const response = {
+      ...pickSchemaFields(schema, frame),
+      instanceId,
+    } as unknown as ResponseFrame
+    hub.respond(response)
   }
 
   function handleFrame(socket: Bun.ServerWebSocket<SocketData>, message: string | Buffer) {
@@ -824,6 +676,44 @@ export function startServer(options: ServerOptions): RunningServer {
     // Readers ignore frames they do not understand within a major version.
   }
 
+  function rejectRelayInstanceNotFound(
+    socket: Bun.ServerWebSocket<SocketData>,
+    type: HistoryRequest["type"] | typeof PLUGIN_LIST_PENDING_TYPE,
+    instanceId: string,
+    requestId: string,
+  ) {
+    send(socket, {
+      v: PROTOCOL_VERSION,
+      type,
+      requestId,
+      instanceId,
+      ok: false,
+      code: "instance_not_found",
+    })
+  }
+
+  function forwardWithPending(
+    socket: Bun.ServerWebSocket<SocketData>,
+    instanceId: string,
+    requestId: string,
+    relay: RelayedRequest | PluginRelay,
+    onVanished: () => void,
+  ) {
+    if (!hub.forward(instanceId, relay)) {
+      onVanished()
+      return
+    }
+    pending.set(pendingKey(instanceId, requestId), { requester: socket, instanceId })
+  }
+
+  function takePending(instanceId: string, requestId: string): PendingRequest | undefined {
+    const key = pendingKey(instanceId, requestId)
+    const request = pending.get(key)
+    if (!request) return undefined
+    pending.delete(key)
+    return request
+  }
+
   /**
    * Hand a browser's `@` query to the machine that owns the session, with the
    * id stripped off the extension hop. An instance this server does not hold is
@@ -839,15 +729,9 @@ export function startServer(options: ServerOptions): RunningServer {
       requestId: request.requestId,
       prefix: request.prefix,
     }
-    if (!hub.forward(request.instanceId, relay)) {
-      rejectVanishedInstance(socket, request.instanceId, request.requestId)
-      return
-    }
-
-    pending.set(pendingKey(request.instanceId, request.requestId), {
-      requester: socket,
-      instanceId: request.instanceId,
-    })
+    forwardWithPending(socket, request.instanceId, request.requestId, relay, () =>
+      rejectVanishedInstance(socket, request.instanceId, request.requestId),
+    )
   }
 
   /** Hand the machine's file results back to the browser that asked, stamped with the instance. */
@@ -857,10 +741,8 @@ export function startServer(options: ServerOptions): RunningServer {
     if (!checkRead(completionResultsEventSchema, frame)) return
 
     const event = frame as unknown as CompletionResultsEvent
-    const key = pendingKey(instanceId, event.requestId)
-    const request = pending.get(key)
+    const request = takePending(instanceId, event.requestId)
     if (!request) return
-    pending.delete(key)
 
     send(request.requester, {
       v: PROTOCOL_VERSION,
@@ -886,22 +768,9 @@ export function startServer(options: ServerOptions): RunningServer {
       type: PLUGIN_LIST_PENDING_TYPE,
       requestId: request.requestId,
     }
-    if (!hub.forward(request.instanceId, relay)) {
-      send(socket, {
-        v: PROTOCOL_VERSION,
-        type: PLUGIN_LIST_PENDING_TYPE,
-        instanceId: request.instanceId,
-        requestId: request.requestId,
-        ok: false,
-        code: "instance_not_found",
-      })
-      return
-    }
-
-    pending.set(pendingKey(request.instanceId, request.requestId), {
-      requester: socket,
-      instanceId: request.instanceId,
-    })
+    forwardWithPending(socket, request.instanceId, request.requestId, relay, () =>
+      rejectRelayInstanceNotFound(socket, PLUGIN_LIST_PENDING_TYPE, request.instanceId, request.requestId),
+    )
   }
 
   /** The machine's `plugin.listPending` answer, stamped with the instance for the browser. */
@@ -914,10 +783,8 @@ export function startServer(options: ServerOptions): RunningServer {
     // answer corrects the open set rather than being relayed to a browser.
     if (hub.reconcilePending(instanceId, frame as unknown as PluginListPendingReply)) return
 
-    const key = pendingKey(instanceId, frame.requestId)
-    const request = pending.get(key)
+    const request = takePending(instanceId, frame.requestId)
     if (!request) return
-    pending.delete(key)
 
     send(request.requester, {
       ...(frame as unknown as PluginListPendingReply),
@@ -952,22 +819,9 @@ export function startServer(options: ServerOptions): RunningServer {
     if (!checkRead(schema, frame)) return
 
     const request = frame as unknown as HistoryRequest
-    if (!hub.forward(request.instanceId, request)) {
-      send(socket, {
-        v: PROTOCOL_VERSION,
-        type: request.type,
-        requestId: request.requestId,
-        instanceId: request.instanceId,
-        ok: false,
-        code: "instance_not_found",
-      })
-      return
-    }
-
-    pending.set(pendingKey(request.instanceId, request.requestId), {
-      requester: socket,
-      instanceId: request.instanceId,
-    })
+    forwardWithPending(socket, request.instanceId, request.requestId, request, () =>
+      rejectRelayInstanceNotFound(socket, request.type, request.instanceId, request.requestId),
+    )
   }
 
   /** Hand the machine's answer back to the browser that asked, stamped with the instance. */
@@ -995,10 +849,8 @@ export function startServer(options: ServerOptions): RunningServer {
       return
     }
 
-    const key = pendingKey(instanceId, frame.requestId)
-    const request = pending.get(key)
+    const request = takePending(instanceId, frame.requestId)
     if (!request) return
-    pending.delete(key)
 
     send(request.requester, { ...frame, instanceId } as unknown as ServerFrame)
   }
