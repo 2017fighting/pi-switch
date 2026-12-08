@@ -44,7 +44,8 @@ describe("the confirmation sheet", () => {
   test("it names the instance and the consequence, and offers both answers", () => {
     const html = renderSheet(sheetOpened("quit"))
 
-    expect(html).toContain('role="dialog"')
+    expect(html).toContain("<dialog")
+    expect(html).toContain('aria-labelledby="confirm-dialog-title"')
     expect(html).toContain("End the terminal pi?")
     expect(html).toContain("pi process")
     expect(html).toContain("refactor-wire")
@@ -86,9 +87,11 @@ describe("the pickers", () => {
     expect(html).toContain("Cancel")
   })
 
-  test("each picker says which move it is for", () => {
+  test("each picker says which move it is for, and clone confirms instead", () => {
     expect(renderSheet(sheetOpened("tree"))).toContain("Move within the session tree")
     expect(renderSheet(sheetOpened("fork"))).toContain("Fork from a message")
-    expect(renderSheet(sheetOpened("clone"))).toContain("Clone from a message")
+    const cloneHtml = renderSheet(sheetOpened("clone"))
+    expect(cloneHtml).toContain("Clone this session?")
+    expect(cloneHtml).toContain("Clone session")
   })
 })

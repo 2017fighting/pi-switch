@@ -45,6 +45,7 @@ export interface InstanceRegistration {
   machine: Machine
   cwd: Cwd
   name: string
+  model?: string | null
 }
 
 export type JoinResult = { ok: true } | { ok: false; code: "instance_already_live" }
@@ -80,7 +81,7 @@ export interface Hub {
    * instance is no longer known.
    */
   renameMachine(instanceId: string, machine: Machine): boolean
-  rename(instanceId: string, name: string): boolean
+  rename(instanceId: string, name: string, model?: string | null): boolean
   /**
    * The answer to the cursor request the hub wrote after a reattach. False when
    * the frame is not that answer, so the server can relay it onwards.
@@ -190,6 +191,7 @@ interface LiveInstance {
   machine: Machine
   cwd: Cwd
   name: string
+  model: string | null
   state: "live" | "stale"
   seq: number
   /** Undefined while the socket is cut: nothing can be sent to the machine. */
@@ -244,7 +246,7 @@ export function createHub(options: HubOptions = {}): Hub {
   const view = (instance: LiveInstance): InstanceView => ({
     instanceId: instance.instanceId,
     name: instance.name,
-    model: null,
+    model: instance.model,
     cwd: instance.cwd,
     state: instance.state,
     hasPendingInteraction: instance.pending.size > 0,
@@ -351,6 +353,7 @@ export function createHub(options: HubOptions = {}): Hub {
       existing.machine = registration.machine
       existing.cwd = registration.cwd
       existing.name = registration.name
+      if (registration.model !== undefined) existing.model = registration.model
       existing.state = "live"
       existing.seq = nextSeq()
       armStaleTimer(existing)
@@ -373,6 +376,7 @@ export function createHub(options: HubOptions = {}): Hub {
       machine: registration.machine,
       cwd: registration.cwd,
       name: registration.name,
+      model: registration.model ?? null,
       state: "live",
       seq: nextSeq(),
       client,
@@ -572,6 +576,7 @@ export function createHub(options: HubOptions = {}): Hub {
       machine: instance.machine,
       cwd: instance.cwd,
       name: instance.name,
+      model: instance.model,
     }
     leave(instance.instanceId, reason)
     if (client) join(registration, client)
@@ -598,11 +603,12 @@ export function createHub(options: HubOptions = {}): Hub {
     armStaleTimer(instance)
   }
 
-  function rename(instanceId: string, name: string) {
+  function rename(instanceId: string, name: string, model?: string | null) {
     const instance = instances.get(instanceId)
     if (!instance) return false
 
     instance.name = name
+    if (model !== undefined) instance.model = model
     instance.seq = nextSeq()
     const frame: InstanceUpdated = {
       v: 1,
@@ -729,7 +735,7 @@ export function createHub(options: HubOptions = {}): Hub {
       sessionId: history.sessionId,
       leafId: history.leafId,
       entryCount: history.entryCount,
-      complete: !history.evicted,
+      complete: !history.evicted && (history.records.length > 0 || (history.entryCount === 0 && history.leafId === null)),
       ...(oldestEntryId ? { oldestEntryId } : {}),
       records: [...history.records],
     }

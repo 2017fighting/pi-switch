@@ -267,6 +267,8 @@ export interface InstanceCompletion {
   commands: CompletionCommand[]
   models: CompletionModel[]
   thinkingLevels: string[]
+  currentModel?: string | null
+  currentThinkingLevel?: string
 }
 
 /** Apply one list frame, dropping a list older than the one already held. */
@@ -280,6 +282,8 @@ export function applyCompletionList(
     commands: frame.commands,
     models: frame.models,
     thinkingLevels: frame.thinkingLevels,
+    ...(frame.currentModel !== undefined ? { currentModel: frame.currentModel } : {}),
+    ...(frame.currentThinkingLevel !== undefined ? { currentThinkingLevel: frame.currentThinkingLevel } : {}),
   }
 }
 

@@ -93,10 +93,10 @@ export const LIFECYCLE_COMMANDS: LifecycleCommandSpec[] = [
     name: "/clone",
     label: "Clone…",
     endsInstance: true,
-    picker: {
-      source: "forkPoints",
-      title: "Clone from a message",
-      empty: "No messages to branch from",
+    confirmation: {
+      title: "Clone this session?",
+      body: "Copies the current session state into a new session file and continues there. The original session stays untouched.",
+      confirmLabel: "Clone session",
     },
   },
   {
@@ -143,6 +143,16 @@ export interface PickerOption {
   label: string
   detail?: string
   depth: number
+  /** Branch-only indentation level used by the session tree picker. */
+  indent?: number
+  /** True when the node lies on the active root-to-leaf path. */
+  active?: boolean
+  /** True when the node is the current leaf of the session. */
+  isCurrent?: boolean
+  /** Short badge label (user, assistant, toolResult, compaction, ...). */
+  roleTag?: string
+  /** ASCII/box-drawing connector shown before branched entries. */
+  connector?: string
 }
 
 /** What the sheet is doing: asking, waiting on the machine, or showing what it got. */
@@ -198,6 +208,86 @@ export function treePickerOptions(entries: SessionTreeEntry[], leafId: string | 
     detail: entry.entryId === leafId ? `${entry.kind} · current` : entry.kind,
     depth: entry.depth,
   }))
+}
+
+const SKIPPED_TREE_KINDS = new Set([
+  "thinking_level_change",
+  "model_change",
+  "session_info",
+  "custom",
+])
+
+/**
+ * Format session tree entries for the `/tree` picker using branch-only indentation
+ * (matching pi's tree selector): linear message chains stay flush-left at indent 0
+ * and only true forks/branches indent rightward, keeping deep sessions readable.
+ */
+export function treeDisplayOptions(entries: SessionTreeEntry[], leafId: string | null): PickerOption[] {
+  const byId = new Map<string, SessionTreeEntry>()
+  for (const entry of entries) byId.set(entry.entryId, entry)
+
+  const activeIds = new Set<string>()
+  let cursor = leafId
+  while (cursor) {
+    if (activeIds.has(cursor)) break
+    activeIds.add(cursor)
+    cursor = byId.get(cursor)?.parentId ?? null
+  }
+
+  const visible = entries.filter(
+    (entry) => entry.entryId === leafId || !SKIPPED_TREE_KINDS.has(entry.kind),
+  )
+  const visibleIds = new Set(visible.map((entry) => entry.entryId))
+
+  const visibleParentOf = new Map<string, string | null>()
+  const visibleChildren = new Map<string | null, string[]>()
+  for (const entry of visible) {
+    let parentId = entry.parentId
+    const seen = new Set<string>()
+    while (parentId && !visibleIds.has(parentId)) {
+      if (seen.has(parentId)) {
+        parentId = null
+        break
+      }
+      seen.add(parentId)
+      parentId = byId.get(parentId)?.parentId ?? null
+    }
+    visibleParentOf.set(entry.entryId, parentId)
+    const siblings = visibleChildren.get(parentId) ?? []
+    siblings.push(entry.entryId)
+    visibleChildren.set(parentId, siblings)
+  }
+
+  const rootsMultiple = (visibleChildren.get(null)?.length ?? 0) > 1
+  const indentMap = new Map<string, number>()
+
+  return visible.map((entry) => {
+    const parentId = visibleParentOf.get(entry.entryId) ?? null
+    const siblings = visibleChildren.get(parentId) ?? []
+    const parentBranches = parentId === null ? rootsMultiple : siblings.length > 1
+    const parentIndent = parentId === null ? 0 : (indentMap.get(parentId) ?? 0)
+    const indent = parentBranches ? parentIndent + 1 : parentIndent
+    indentMap.set(entry.entryId, indent)
+
+    const isLastSibling = siblings[siblings.length - 1] === entry.entryId
+    const connector = parentBranches ? (isLastSibling ? "└─ " : "├─ ") : undefined
+    const roleTag = entry.role ?? entry.kind
+    const isCurrent = entry.entryId === leafId
+    const active = activeIds.has(entry.entryId)
+    const detail = isCurrent ? `${roleTag} · current` : roleTag
+
+    return {
+      id: entry.entryId,
+      label: entry.preview,
+      detail,
+      depth: entry.depth,
+      indent,
+      active,
+      isCurrent,
+      roleTag,
+      ...(connector ? { connector } : {}),
+    }
+  })
 }
 
 /** Only a user message is a point a branch can start from. */
@@ -261,7 +351,7 @@ export function leftNotice(action: LifecycleAction): string {
     case "fork":
       return "/fork branched the session at the message chosen on the terminal. The branch joins the tree as a new instance."
     case "clone":
-      return "/clone copied the branch up to the message chosen on the terminal. The copy joins the tree as a new instance."
+      return "/clone copied the current session state into a new session. The clone joins the tree as a new instance."
     case "reload":
       return "pi reloaded its extensions. The reloaded session joins the tree as a new instance."
     case "quit":

@@ -9,7 +9,7 @@ import {
 /**
  * The generic, fail-closed card: no renderer was written for this exact
  * `(kind, version)`, so the raw payload is shown and a free-text answer is the
- * only affordance. It is the fallback, never the empty screen.
+ * only affordance. Uses the prototype `.interaction` card + sticky `.ic-foot`.
  */
 export function GenericInteractionCard({ request, waiting, rejection, submit }: InteractionRendererProps) {
   const [text, setText] = useState("")
@@ -17,56 +17,72 @@ export function GenericInteractionCard({ request, waiting, rejection, submit }: 
 
   return (
     <article className="interaction" data-kind={request.kind} data-version={request.version}>
-      <header className="interaction-header">
-        <div>
-          <h3 className="interaction-title">A plugin is asking</h3>
-          <p className="interaction-kind">
-            <code>{request.kind}</code> · version {request.version}
-          </p>
+      <div className="ic-head">
+        <div className="ic-head-left">
+          <span className="pill skill">{request.kind}</span>
+          <span>version {request.version}</span>
         </div>
-      </header>
-
-      <p className="interaction-note">
-        No renderer matches this question, so the payload is shown as the plugin sent it.
-      </p>
-      <pre className="interaction-payload">{JSON.stringify(request.payload, null, 2)}</pre>
-
-      {rejection ? (
-        <p className="interaction-rejection" role="alert">
-          {rejection.code ? <code>{rejection.code}</code> : null} {rejection.reason}
-        </p>
-      ) : null}
+        <span className="muted mono">id: {request.interactionId} · either window</span>
+      </div>
 
       <form
-        className="interaction-answer"
         onSubmit={(event) => {
           event.preventDefault()
           if (!waiting && answer.length > 0) submit({ answer })
         }}
       >
-        <label className="interaction-label" htmlFor={`interaction-answer-${request.interactionId}`}>
-          Your answer
-        </label>
-        <textarea
-          id={`interaction-answer-${request.interactionId}`}
-          className="interaction-text"
-          value={text}
-          disabled={waiting}
-          rows={2}
-          onChange={(event) => setText(event.target.value)}
-        />
-        <div className="interaction-actions">
-          <button
-            type="button"
-            className="btn interaction-cancel"
-            disabled={waiting}
-            onClick={() => submit({ cancel: true })}
-          >
-            Cancel
-          </button>
-          <button type="submit" className="btn interaction-submit" disabled={waiting || answer.length === 0}>
-            {waiting ? "Waiting for the plugin…" : "Submit answer"}
-          </button>
+        <div className="ic-body">
+          <h3 className="ic-question-title">A plugin is asking</h3>
+          <p className="muted" style={{ fontSize: "var(--text-xs)" }}>
+            No renderer matches this question, so the payload is shown as the plugin sent it.
+          </p>
+          <pre className="interaction-payload">{JSON.stringify(request.payload, null, 2)}</pre>
+
+          {rejection ? (
+            <div className="ic-validation-err" role="alert">
+              <span aria-hidden="true">✗</span>
+              <span>
+                {rejection.code ? <code>{rejection.code}</code> : null} {rejection.reason}
+              </span>
+            </div>
+          ) : null}
+
+          <div className="ic-freetext">
+            <label className="ic-label" htmlFor={`interaction-answer-${request.interactionId}`}>
+              Your answer
+            </label>
+            <textarea
+              id={`interaction-answer-${request.interactionId}`}
+              className="ic-textarea"
+              value={text}
+              disabled={waiting}
+              rows={2}
+              onChange={(event) => setText(event.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="ic-foot">
+          <span className="muted" style={{ fontSize: "0.72rem" }}>
+            First answer wins — terminal dialog closes automatically
+          </span>
+          <div className="composer-btns">
+            <button
+              type="button"
+              className="btn interaction-cancel"
+              disabled={waiting}
+              onClick={() => submit({ cancel: true })}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="btn primary interaction-submit"
+              disabled={waiting || answer.length === 0}
+            >
+              {waiting ? "Waiting for the plugin…" : "Submit answer"}
+            </button>
+          </div>
         </div>
       </form>
     </article>
@@ -79,15 +95,14 @@ export interface InteractionCardsProps {
 }
 
 /**
- * Every open interaction for the selected instance. A card closes only on the
- * plugin's own `closed`, so a rejection stays visible and a verdict is never
- * guessed from the absence of a frame.
+ * Every open interaction for the selected instance, docked above the composer.
+ * A card closes only on the plugin's own `closed`.
  */
 export function InteractionCards({ cards, onSubmit }: InteractionCardsProps) {
   if (cards.length === 0) return null
 
   return (
-    <section className="interactions" aria-label="Pending questions">
+    <section className="interaction-dock" aria-label="Pending questions">
       {cards.map((card) => {
         const Component = rendererFor(card.request.kind, card.request.version)?.Component ?? GenericInteractionCard
         const waiting = card.attempt !== undefined || card.accepted === true

@@ -153,7 +153,7 @@ describe("history across the wire seam", () => {
       sessionId: "session-1",
       leafId: "img",
       entryCount: 242,
-      complete: true,
+      complete: false,
       records: [],
     })
   })

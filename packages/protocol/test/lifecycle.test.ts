@@ -62,7 +62,7 @@ describe("the seven lifecycle actions", () => {
     expect(sessionTargetField("resume")).toBe("sessionPath")
     expect(sessionTargetField("tree")).toBe("entryId")
     expect(sessionTargetField("fork")).toBe("entryId")
-    expect(sessionTargetField("clone")).toBe("entryId")
+    expect(sessionTargetField("clone")).toBeUndefined()
     expect(sessionTargetField("new")).toBeUndefined()
     expect(sessionTargetField("reload")).toBeUndefined()
     expect(sessionTargetField("quit")).toBeUndefined()
@@ -77,7 +77,8 @@ describe("the seven lifecycle actions", () => {
     expect(sessionTargetMissing({ action: "tree" })).toBe(true)
     expect(sessionTargetMissing({ action: "tree", sessionPath: "/sessions/one.jsonl" })).toBe(true)
     expect(sessionTargetMissing({ action: "fork", entryId: "entry-4" })).toBe(false)
-    expect(sessionTargetMissing({ action: "clone", entryId: "" })).toBe(true)
+    expect(sessionTargetMissing({ action: "clone", entryId: "" })).toBe(false)
+    expect(sessionTargetMissing({ action: "clone" })).toBe(false)
   })
 })
 

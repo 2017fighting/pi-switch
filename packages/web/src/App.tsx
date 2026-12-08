@@ -16,10 +16,11 @@ import {
   type InteractionRequestRecord,
   type InteractionResultRecord,
   type InstanceView,
+  type RecordBlock,
   type ResAbort,
   type ResConfig,
-  type ResInfo,
   type ResError,
+  type ResInfo,
   type ResPrompt,
   type ResSession,
   type ResSessionList,
@@ -31,11 +32,11 @@ import {
 } from "@piswitch/protocol"
 import { useEffect, useRef, useState } from "react"
 import type { ComposerNotice } from "./ComposerView"
+import { ConfigPanel, type ThemePreference } from "./ConfigPanel"
 import { InteractionCards } from "./InteractionCard"
 import { LifecycleSheet } from "./LifecycleView"
-import { ConfigPanel } from "./ConfigPanel"
-import { applyConfigResult, applyInfoResult, downloadHtml, type ConfigState, type InfoState } from "./config"
-import { abortRequest, commandErrorLabel, dispositionLabel, promptRequest, type ComposerAction } from "./composer"
+import { TranscriptPane } from "./TranscriptPane"
+import { TreeRail, type ConnectionState } from "./TreeRail"
 import {
   applyCompletionList,
   applyCompletionResults,
@@ -45,22 +46,8 @@ import {
   type FileCompletion,
   type InstanceCompletion,
 } from "./completion"
-import {
-  cancelledNotice,
-  commandSpec,
-  endsInstance,
-  leftNotice,
-  lifecycleCommandFor,
-  pickerFailed,
-  pickerFilled,
-  pickerOptionsFor,
-  sessionListRequest,
-  sessionTreeRequest,
-  sheetOpened,
-  type LifecycleAction,
-  type LifecycleSheet as LifecycleSheetState,
-} from "./lifecycle"
-import { TranscriptPane } from "./TranscriptPane"
+import { abortRequest, commandErrorLabel, dispositionLabel, promptRequest, type ComposerAction } from "./composer"
+import { applyConfigResult, applyInfoResult, downloadHtml, type ConfigState, type InfoState } from "./config"
 import {
   answerRequest,
   applyClosed,
@@ -77,10 +64,25 @@ import {
   type InteractionOutcome,
   type InteractionState,
 } from "./interactions"
+import {
+  cancelledNotice,
+  commandSpec,
+  endsInstance,
+  leftNotice,
+  lifecycleCommandFor,
+  pickerFailed,
+  pickerFilled,
+  pickerOptionsFor,
+  sessionListRequest,
+  sessionTreeRequest,
+  sheetOpened,
+  treeDisplayOptions,
+  type LifecycleAction,
+  type LifecycleSheet as LifecycleSheetState,
+} from "./lifecycle"
 // Registers the shipped renderers as a side effect of loading the app: after this
 // import, a question from a plugin with a renderer draws with it.
 import "./renderers"
-import { applyFrame, emptyTree, findInstance, instanceCount, type TreeState } from "./tree"
 import {
   applyBlob,
   applyBlobError,
@@ -93,8 +95,7 @@ import {
   requestBody,
   type TranscriptState,
 } from "./transcript"
-
-type ConnectionState = "connecting" | "open" | "closed"
+import { applyFrame, emptyTree, findInstance, instanceCount, type TreeState } from "./tree"
 
 interface PageRequest {
   instanceId: string
@@ -107,10 +108,61 @@ interface BodyRequest {
   part: HistoryBlobPart
 }
 
-function connectionLabel(state: ConnectionState): string {
-  if (state === "open") return "Connected"
-  if (state === "connecting") return "Connecting…"
-  return "Disconnected"
+interface PendingReplacement {
+  machineId: string
+  cwdPath: string
+  action: LifecycleAction
+  forkPrefillText?: string
+  expiresAt: number
+}
+
+function findInstanceLocation(
+  tree: TreeState,
+  instanceId: string,
+): { machineId: string; cwdPath: string } | undefined {
+  for (const machineEntry of tree.machines) {
+    for (const group of machineEntry.cwds) {
+      if (group.instances.some((entry) => entry.instanceId === instanceId)) {
+        return { machineId: machineEntry.machine.id, cwdPath: group.cwd.path }
+      }
+    }
+  }
+  return undefined
+}
+
+function extractUserText(
+  transcript: TranscriptState | undefined,
+  entryId: string | undefined,
+  fallback?: string,
+): string | undefined {
+  if (entryId && transcript) {
+    for (const item of transcript.items) {
+      if (item.kind !== "message" || item.record.entryId !== entryId) continue
+      const texts = item.record.blocks
+        .filter((block): block is Extract<RecordBlock, { type: "text" }> => block.type === "text")
+        .map((block) => block.text)
+      if (texts.length > 0) return texts.join("\n")
+    }
+  }
+  return fallback
+}
+
+const THEME_STORAGE_KEY = "piswitch-theme"
+
+function readInitialTheme(): ThemePreference {
+  if (typeof document === "undefined") return "light dark"
+  const meta = document.querySelector('meta[name="color-scheme"]')?.getAttribute("content")
+  return meta === "light" || meta === "dark" ? meta : "light dark"
+}
+
+function applyThemePreference(next: ThemePreference): void {
+  if (typeof document === "undefined") return
+  const meta = document.querySelector('meta[name="color-scheme"]')
+  if (meta) meta.setAttribute("content", next)
+  try {
+    if (next === "light dark") localStorage.removeItem(THEME_STORAGE_KEY)
+    else localStorage.setItem(THEME_STORAGE_KEY, next)
+  } catch {}
 }
 
 function socketUrl(): string {
@@ -118,8 +170,15 @@ function socketUrl(): string {
   return `${scheme}//${window.location.host}/`
 }
 
-function isResponseFrame(type: string): boolean {
-  return type.startsWith("res.")
+function findMachineName(tree: TreeState, instanceId: string): string | undefined {
+  for (const machineEntry of tree.machines) {
+    for (const group of machineEntry.cwds) {
+      if (group.instances.some((entry) => entry.instanceId === instanceId)) {
+        return machineEntry.machine.name
+      }
+    }
+  }
+  return undefined
 }
 
 export function App() {
@@ -140,8 +199,21 @@ export function App() {
   const [fileCompletions, setFileCompletions] = useState<Record<string, FileCompletion>>({})
   /** The open plugin interactions per instance, until the plugin closes each one. */
   const [interactions, setInteractions] = useState<Record<string, InteractionState>>({})
+  const [mobileTreeOpen, setMobileTreeOpen] = useState(false)
+  const [theme, setTheme] = useState<ThemePreference>(readInitialTheme)
+  const [composerPrefill, setComposerPrefill] = useState<
+    { instanceId: string; id: number; text: string } | undefined
+  >(undefined)
+
   const socketRef = useRef<WebSocket | undefined>(undefined)
   const selectedRef = useRef<string | undefined>(undefined)
+  const treeRef = useRef<TreeState>(emptyTree)
+  const transcriptsRef = useRef<Record<string, TranscriptState>>({})
+  const autoSelectedOnce = useRef(false)
+  const prefillCounter = useRef(0)
+  const pendingReplacement = useRef<PendingReplacement | undefined>(undefined)
+  const initialPageFetched = useRef(new Set<string>())
+  const mainPaneRef = useRef<HTMLElement>(null)
   const requestCounter = useRef(0)
   const pageRequests = useRef(new Map<string, PageRequest>())
   const bodyRequests = useRef(new Map<string, BodyRequest>())
@@ -154,6 +226,8 @@ export function App() {
   const completionQueries = useRef(new Map<string, { instanceId: string; prefix: string }>())
   /** Pending `listPending` asks, so the cache's answer lands on the right instance. */
   const pendingQueries = useRef(new Map<string, string>())
+  /** Pending `cmd.config` values so older extensions without `res.config.value` still update UI. */
+  const configRequests = useRef(new Map<string, string>())
   /** Answers in flight, so a fast `instance_not_found` reaches the card that asked. */
   const answerAttempts = useRef(new Map<string, string>())
 
@@ -184,10 +258,13 @@ export function App() {
     send(listPendingRequest(instanceId, requestId))
   }
 
-  /**
-   * A history request is answered on the socket that asked, so its request id is
-   * all the browser keeps: which instance and which direction it belongs to.
-   */
+  const hasPageRequestInFlight = (instanceId: string): boolean => {
+    for (const pending of pageRequests.current.values()) {
+      if (pending.instanceId === instanceId) return true
+    }
+    return false
+  }
+
   const requestPage = (instanceId: string, direction: "older" | "newer", cursor?: string) => {
     const requestId = `page-${(requestCounter.current += 1)}`
     pageRequests.current.set(requestId, { instanceId, direction })
@@ -212,6 +289,10 @@ export function App() {
     if (!history || !history.hasOlder || history.loading) return
 
     if (!history.oldestEntryId) {
+      if (transcripts[instanceId]?.items.length === 0) {
+        requestPage(instanceId, "older")
+        return
+      }
       update(instanceId, (state) =>
         markHistoryUnprovable(
           state,
@@ -237,8 +318,12 @@ export function App() {
     send(completionQueryRequest(instanceId, requestId, prefix))
   }
 
-  const select = (instanceId: string) => {
+  const select = (instanceId: string, keepPendingReplacement = false) => {
+    if (!keepPendingReplacement) pendingReplacement.current = undefined
+    initialPageFetched.current.delete(instanceId)
     setSelected(instanceId)
+    setTreeNotice(undefined)
+    setMobileTreeOpen(false)
     // First paint comes from the server's ring; this never reaches the machine.
     send({ v: 1, type: "history.subscribe", instanceId })
     // The lists are per instance (cwd, project packages, model), so switching
@@ -249,14 +334,12 @@ export function App() {
     setTranscripts((current) => ({ ...current, [instanceId]: current[instanceId] ?? emptyTranscript }))
   }
 
-  /**
-   * A lifecycle answer. `cancelled` is pi refusing the replacement, so the
-   * reader stays where they were; a tree move keeps the instance but changes the
-   * branch it draws, so the transcript is asked for again.
-   */
   const handleLifecycleOutcome = (response: ResSession) => {
     if (response.cancelled) {
       endingActions.current.delete(response.instanceId)
+      if (pendingReplacement.current?.action === response.action) {
+        pendingReplacement.current = undefined
+      }
       setNotices((current) => ({
         ...current,
         [response.instanceId]: { tone: "info", text: cancelledNotice(response.action) },
@@ -265,11 +348,19 @@ export function App() {
     }
 
     if (response.action === "tree") {
-      send({ v: 1, type: "history.subscribe", instanceId: response.instanceId })
+      initialPageFetched.current.add(response.instanceId)
+      update(response.instanceId, (state) => ({
+        ...state,
+        items: [],
+        streaming: undefined,
+        history: state.history
+          ? { ...state.history, oldestEntryId: undefined, complete: false, hasOlder: false, loading: false }
+          : undefined,
+      }))
+      requestPage(response.instanceId, "older")
     }
   }
 
-  /** The picker that asked gets the answer; a sheet that closed meanwhile stays closed. */
   const fillPicker = (
     requestId: string,
     answer: { sessions?: SessionSummary[]; entries?: SessionTreeEntry[]; leafId?: string | null },
@@ -279,12 +370,65 @@ export function App() {
     pickerRequests.current.delete(requestId)
 
     const source = commandSpec(action).picker?.source
-    if (source) setSheet((current) => pickerFilled(current, pickerOptionsFor(source, answer)))
+    if (source === "tree") {
+      setSheet((current) =>
+        pickerFilled(current, treeDisplayOptions(answer.entries ?? [], answer.leafId ?? null)),
+      )
+    } else if (source) {
+      setSheet((current) => pickerFilled(current, pickerOptionsFor(source, answer)))
+    }
   }
 
   useEffect(() => {
     selectedRef.current = selected
   }, [selected])
+
+  useEffect(() => {
+    treeRef.current = tree
+  }, [tree])
+
+  useEffect(() => {
+    transcriptsRef.current = transcripts
+  }, [transcripts])
+
+  useEffect(() => {
+    if (mainPaneRef.current) {
+      mainPaneRef.current.inert = mobileTreeOpen
+    }
+  }, [mobileTreeOpen])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && mobileTreeOpen) {
+        setMobileTreeOpen(false)
+      }
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== THEME_STORAGE_KEY) return
+      const next: ThemePreference =
+        event.newValue === "light" || event.newValue === "dark" ? event.newValue : "light dark"
+      setTheme(next)
+      applyThemePreference(next)
+    }
+    document.addEventListener("keydown", onKeyDown)
+    window.addEventListener("storage", onStorage)
+    return () => {
+      document.removeEventListener("keydown", onKeyDown)
+      window.removeEventListener("storage", onStorage)
+    }
+  }, [mobileTreeOpen])
+
+  // Auto-select the first live instance on initial load so desktop opens directly into the workspace.
+  useEffect(() => {
+    if (autoSelectedOnce.current || selected !== undefined || treeNotice !== undefined) return
+    const all = tree.machines.flatMap((m) => m.cwds.flatMap((c) => c.instances))
+    if (all.length === 0) return
+    const first = all.find((entry) => entry.state === "live") ?? all[0]
+    if (first) {
+      autoSelectedOnce.current = true
+      select(first.instanceId)
+    }
+  }, [tree, selected, treeNotice])
 
   useEffect(() => {
     let disposed = false
@@ -305,8 +449,6 @@ export function App() {
         }),
       )
 
-      // A subscriber the server dropped for being too slow comes back to a
-      // fresh snapshot rather than trying to resume mid-stream (#18).
       const instanceId = selectedRef.current
       if (instanceId) {
         socket.send(encodeFrame({ v: 1, type: "history.subscribe", instanceId }))
@@ -321,7 +463,6 @@ export function App() {
       if (read === null || !read.ok) return
       const frame = read.frame
 
-      // A plugin frame the server fanned out is stamped with its instance.
       if (frame.type.startsWith("plugin.interaction.") && typeof frame.instanceId === "string") {
         if (frame.type === "plugin.interaction.request") {
           const request = frame.payload as InteractionRequestRecord
@@ -334,8 +475,6 @@ export function App() {
           const closed = frame.payload as InteractionClosedRecord
           updateInteractions(frame.instanceId, (state) => applyClosed(state, closed))
         } else if (frame.type === "plugin.interaction.pending") {
-          // The machine reattached and this is the open set it actually holds:
-          // anything asked during the gap appears, anything answered elsewhere goes.
           const requests = (frame.payload as { requests?: unknown } | null)?.requests
           if (!Array.isArray(requests)) return
           updateInteractions(frame.instanceId, (state) =>
@@ -345,7 +484,6 @@ export function App() {
         return
       }
 
-      // The extension's answer to a `listPending` ask: it holds the open requests.
       if (frame.type === "plugin.listPending") {
         const instanceId = pendingQueries.current.get(String(frame.requestId))
         if (!instanceId) return
@@ -357,39 +495,43 @@ export function App() {
         return
       }
 
-      if (isResponseFrame(read.frame.type)) {
-        if (read.frame.type === "res.prompt") {
-          const response = read.frame as unknown as ResPrompt
+      if (frame.type === "res.prompt") {
+        const response = frame as unknown as ResPrompt
+        setNotices((current) => ({
+          ...current,
+          [response.instanceId]: { tone: "info", text: dispositionLabel(response.disposition) },
+        }))
+        return
+      }
+
+      if (frame.type === "res.abort") {
+        const response = frame as unknown as ResAbort
+        setNotices((current) => ({
+          ...current,
+          [response.instanceId]: { tone: response.ok ? "info" : "error", text: response.ok ? "Aborted" : "Abort failed" },
+        }))
+        return
+      }
+
+      if (frame.type === "res.error") {
+        const response = frame as unknown as ResError
+        const attemptInstance = answerAttempts.current.get(response.requestId)
+        if (attemptInstance) {
+          answerAttempts.current.delete(response.requestId)
+          updateInteractions(attemptInstance, (state) =>
+            applyRelayError(state, response.requestId, response.code),
+          )
+          return
+        }
+        const action = pickerRequests.current.get(response.requestId)
+        if (action) {
+          pickerRequests.current.delete(response.requestId)
+          setSheet((current) => pickerFailed(current, commandErrorLabel(response.code)))
+        } else {
           setNotices((current) => ({
             ...current,
-            [response.instanceId]: { tone: "info", text: dispositionLabel(response.disposition) },
+            [response.instanceId]: { tone: "error", text: commandErrorLabel(response.code) },
           }))
-        } else if (read.frame.type === "res.abort") {
-          const response = read.frame as unknown as ResAbort
-          setNotices((current) => ({
-            ...current,
-            [response.instanceId]: { tone: response.ok ? "info" : "error", text: response.ok ? "Aborted" : "Abort failed" },
-          }))
-        } else if (read.frame.type === "res.error") {
-          const response = read.frame as unknown as ResError
-          const attemptInstance = answerAttempts.current.get(response.requestId)
-          if (attemptInstance) {
-            answerAttempts.current.delete(response.requestId)
-            updateInteractions(attemptInstance, (state) =>
-              applyRelayError(state, response.requestId, response.code),
-            )
-            return
-          }
-          const action = pickerRequests.current.get(response.requestId)
-          if (action) {
-            pickerRequests.current.delete(response.requestId)
-            setSheet((current) => pickerFailed(current, commandErrorLabel(response.code)))
-          } else {
-            setNotices((current) => ({
-              ...current,
-              [response.instanceId]: { tone: "error", text: commandErrorLabel(response.code) },
-            }))
-          }
         }
         return
       }
@@ -411,10 +553,20 @@ export function App() {
 
       if (frame.type === "res.config") {
         const result = frame as unknown as ResConfig
+        const requestedValue = configRequests.current.get(result.requestId)
+        configRequests.current.delete(result.requestId)
+        const enriched: ResConfig =
+          result.ok && result.value === undefined && requestedValue !== undefined
+            ? { ...result, value: requestedValue }
+            : result
         setConfigs((current) => ({
           ...current,
-          [result.instanceId]: applyConfigResult(current[result.instanceId] ?? {}, result),
+          [enriched.instanceId]: applyConfigResult(current[enriched.instanceId] ?? {}, enriched),
         }))
+        if (enriched.ok && enriched.action === "thinking" && enriched.value) {
+          const level = enriched.value
+          update(enriched.instanceId, (state) => ({ ...state, thinkingLevel: level }))
+        }
         return
       }
 
@@ -432,6 +584,16 @@ export function App() {
       if (frame.type === "instance.snapshot") {
         const snapshot = frame as unknown as InstanceSnapshot
         update(snapshot.instanceId, (state) => applySnapshot(state, snapshot))
+        if (
+          snapshot.instanceId === selectedRef.current &&
+          snapshot.records.length === 0 &&
+          (snapshot.entryCount > 0 || snapshot.leafId !== null) &&
+          !hasPageRequestInFlight(snapshot.instanceId) &&
+          !initialPageFetched.current.has(snapshot.instanceId)
+        ) {
+          initialPageFetched.current.add(snapshot.instanceId)
+          requestPage(snapshot.instanceId, "older")
+        }
         return
       }
 
@@ -483,13 +645,48 @@ export function App() {
       if (frame.type.startsWith("session.")) {
         const sessionFrame = frame as unknown as SessionFrame
         update(sessionFrame.instanceId, (state) => applySessionFrame(state, sessionFrame))
+        if (
+          sessionFrame.type === "session.head" &&
+          sessionFrame.instanceId === selectedRef.current &&
+          (sessionFrame.entryCount > 0 || sessionFrame.leafId !== null) &&
+          !hasPageRequestInFlight(sessionFrame.instanceId) &&
+          !initialPageFetched.current.has(sessionFrame.instanceId)
+        ) {
+          const cur = transcriptsRef.current[sessionFrame.instanceId]
+          if (!cur || cur.items.length === 0) {
+            initialPageFetched.current.add(sessionFrame.instanceId)
+            requestPage(sessionFrame.instanceId, "older")
+          }
+        }
         return
       }
 
       const serverFrame = frame as unknown as ServerFrame
       setTree((current) => applyFrame(current, serverFrame))
 
+      if (serverFrame.type === "instance.joined") {
+        const pending = pendingReplacement.current
+        if (
+          pending &&
+          pending.machineId === serverFrame.machine.id &&
+          pending.cwdPath === serverFrame.instance.cwd.path &&
+          Date.now() < pending.expiresAt
+        ) {
+          pendingReplacement.current = undefined
+          autoSelectedOnce.current = true
+          if (pending.forkPrefillText !== undefined) {
+            setComposerPrefill({
+              instanceId: serverFrame.instance.instanceId,
+              id: (prefillCounter.current += 1),
+              text: pending.forkPrefillText,
+            })
+          }
+          select(serverFrame.instance.instanceId, true)
+        }
+      }
+
       if (serverFrame.type === "instance.left") {
+        initialPageFetched.current.delete(serverFrame.instanceId)
         setTranscripts((current) => {
           const { [serverFrame.instanceId]: _gone, ...rest } = current
           return rest
@@ -538,9 +735,28 @@ export function App() {
   }, [connectionEpoch])
 
   const count = instanceCount(tree)
-  const instance: InstanceView | undefined = selected ? findInstance(tree, selected) : undefined
+  const rawInstance: InstanceView | undefined = selected ? findInstance(tree, selected) : undefined
+  const activeCompletion = rawInstance ? completions[rawInstance.instanceId] : undefined
+  const activeConfig = rawInstance ? configs[rawInstance.instanceId] : undefined
+  const resolvedModel =
+    (activeConfig?.model?.ok ? activeConfig.model.value : undefined) ??
+    rawInstance?.model ??
+    activeCompletion?.currentModel ??
+    null
+  const instance: InstanceView | undefined = rawInstance
+    ? { ...rawInstance, model: resolvedModel }
+    : undefined
+  const activeTranscript = instance ? (transcripts[instance.instanceId] ?? emptyTranscript) : emptyTranscript
+  const resolvedThinking =
+    activeTranscript.thinkingLevel ??
+    (activeConfig?.thinking?.ok ? activeConfig.thinking.value : undefined) ??
+    activeCompletion?.currentThinkingLevel
+  const effectiveTranscript: TranscriptState =
+    resolvedThinking !== undefined && activeTranscript.thinkingLevel !== resolvedThinking
+      ? { ...activeTranscript, thinkingLevel: resolvedThinking }
+      : activeTranscript
+  const machineName = instance ? findMachineName(tree, instance.instanceId) : undefined
 
-  /** Opening a command: confirm where it has a consequence, ask the machine where it needs choices. */
   const openLifecycle = (instanceId: string, action: LifecycleAction) => {
     sheetInstance.current = instanceId
     setSheet(sheetOpened(action))
@@ -554,9 +770,31 @@ export function App() {
     else send(sessionTreeRequest(instanceId, requestId))
   }
 
-  const runLifecycle = (instanceId: string, action: LifecycleAction, pickedId?: string) => {
-    // Remembered per instance: the leave it causes is what the tree has to explain.
-    if (endsInstance(action)) endingActions.current.set(instanceId, action)
+  const runLifecycle = (
+    instanceId: string,
+    action: LifecycleAction,
+    pickedId?: string,
+    pickedLabel?: string,
+  ) => {
+    if (endsInstance(action)) {
+      endingActions.current.set(instanceId, action)
+      if (action !== "quit" && selectedRef.current === instanceId) {
+        const location = findInstanceLocation(treeRef.current, instanceId)
+        if (location) {
+          const forkPrefillText =
+            action === "fork"
+              ? extractUserText(transcriptsRef.current[instanceId], pickedId, pickedLabel)
+              : undefined
+          pendingReplacement.current = {
+            machineId: location.machineId,
+            cwdPath: location.cwdPath,
+            action,
+            ...(forkPrefillText !== undefined ? { forkPrefillText } : {}),
+            expiresAt: Date.now() + 15_000,
+          }
+        }
+      }
+    }
     send(lifecycleCommandFor(instanceId, crypto.randomUUID(), action, pickedId))
     sheetInstance.current = undefined
     setSheet({ step: "closed" })
@@ -579,11 +817,6 @@ export function App() {
     socket.send(encodeFrame(abortRequest(instance.instanceId, crypto.randomUUID())))
   }
 
-  /**
-   * One attempt from this window. The plugin owns first-answer-wins, but the
-   * card refuses a second submit while it waits, and the attempt id is kept so
-   * a fast `instance_not_found` can be shown on the card rather than nowhere.
-   */
   const answerInteraction = (card: InteractionCardState, outcome: InteractionOutcome) => {
     if (!instance) return
     const instanceId = instance.instanceId
@@ -601,144 +834,162 @@ export function App() {
     )
   }
 
+  const changeTheme = (next: ThemePreference) => {
+    setTheme(next)
+    applyThemePreference(next)
+  }
+
   return (
-    <div className="app">
-      <header className="app-header">
-        <div>
-          <h1 className="app-title">PiSwitch</h1>
-          <p className="app-subtitle">
-            {instance
-              ? "The terminal's transcript, streamed live."
-              : "Live instances, grouped by machine and working directory."}
-          </p>
-        </div>
-        <p className="connection" data-state={connection} role="status">
-          <span className="connection-mark" aria-hidden="true" />
-          {connectionLabel(connection)}
-        </p>
-      </header>
+    <div className="app-frame">
+      <div className="app-shell">
+        <TreeRail
+          tree={tree}
+          selectedId={selected}
+          connection={connection}
+          mobileOpen={mobileTreeOpen}
+          onSelect={select}
+          onCloseMobile={() => setMobileTreeOpen(false)}
+        />
 
-      <main className="app-main">
-        {instance ? (
-          <>
-            <TranscriptPane
-              instance={instance}
-              transcript={transcripts[instance.instanceId] ?? emptyTranscript}
-              onClose={() => setSelected(undefined)}
-              onPrompt={sendPrompt}
-              onAbort={abortRun}
-              {...(notices[instance.instanceId] ? { composerNotice: notices[instance.instanceId] } : {})}
-              {...(completions[instance.instanceId] ? { completion: completions[instance.instanceId] } : {})}
-              {...(fileCompletions[instance.instanceId]
-                ? { fileCompletion: fileCompletions[instance.instanceId] }
-                : {})}
-              onQueryFiles={(prefix) => queryFiles(instance.instanceId, prefix)}
-              onLoadOlder={() => loadOlder(instance.instanceId)}
-              onFetchBody={(entryId, part) => fetchBody(instance.instanceId, entryId, part)}
-              onCommand={(action) => openLifecycle(instance.instanceId, action)}
-            />
-            <ConfigPanel
-              instance={instance}
-              completion={completions[instance.instanceId]}
-              state={configs[instance.instanceId]}
-              info={infos[instance.instanceId]}
-              onInfo={(action) => {
-                send({ v: 1, type: "cmd.info", instanceId: instance.instanceId, requestId: crypto.randomUUID(), action })
-              }}
-              onRun={(action, extra) => {
-                const requestId = crypto.randomUUID()
-                send({
-                  v: 1,
-                  type: "cmd.config",
-                  instanceId: instance.instanceId,
-                  requestId,
-                  action,
-                  ...(extra.value !== undefined ? { value: extra.value } : {}),
-                  ...(extra.instructions !== undefined ? { instructions: extra.instructions } : {}),
-                })
-              }}
-            />
-            <InteractionCards
-              cards={interactions[instance.instanceId] ?? emptyInteractions}
-              onSubmit={answerInteraction}
-            />
-            <LifecycleSheet
-              sheet={sheet}
-              instance={instance}
-              onConfirm={() => {
-                if (sheet.step === "confirm") runLifecycle(instance.instanceId, sheet.action)
-              }}
-              onPick={(option) => {
-                if (sheet.step === "pick") runLifecycle(instance.instanceId, sheet.action, option.id)
-              }}
-              onCancel={() => {
-                sheetInstance.current = undefined
-                setSheet({ step: "closed" })
-              }}
-            />
-          </>
-        ) : count === 0 ? (
-          <section className="empty" aria-live="polite">
-            <h2>No live instances</h2>
-            <p>
-              Start pi with the PiSwitch extension attached. It appears here under its machine and
-              working directory.
-            </p>
-          </section>
-        ) : (
-          <div className="tree-scroll">
-            {treeNotice ? (
-              <p className="tree-notice" role="status">
-                {treeNotice}
-              </p>
-            ) : null}
-
-            <nav className="tree" aria-label="Instance tree">
-              {tree.machines.map((machineEntry) => (
-                <section
-                  className="machine"
-                  key={machineEntry.machine.id}
-                  aria-labelledby={`machine-${machineEntry.machine.id}`}
-                >
-                  <h2 className="machine-name" id={`machine-${machineEntry.machine.id}`}>
-                    {machineEntry.machine.name}
-                  </h2>
-
-                  {machineEntry.cwds.map((group) => (
-                    <div className="cwd" key={group.cwd.path}>
-                      <h3 className="cwd-heading">
-                        <span className="cwd-label">{group.cwd.label}</span>
-                        {group.cwd.label !== group.cwd.path ? (
-                          <span className="cwd-path">{group.cwd.path}</span>
-                        ) : null}
-                      </h3>
-
-                      <ul className="instances">
-                        {group.instances.map((entry) => (
-                          <li key={entry.instanceId}>
-                            <button
-                              type="button"
-                              className="instance"
-                              data-state={entry.state}
-                              onClick={() => select(entry.instanceId)}
-                            >
-                              <span className="instance-name">{entry.name}</span>
-                              <span className="state-badge" data-state={entry.state}>
-                                <span className="state-mark" aria-hidden="true" />
-                                {entry.state === "live" ? "Live" : "Stale · read-only"}
-                              </span>
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
+        <main className="main-pane" ref={mainPaneRef}>
+          {instance ? (
+            <>
+              <TranscriptPane
+                instance={instance}
+                {...(machineName ? { machineName } : {})}
+                transcript={effectiveTranscript}
+                onClose={() => setSelected(undefined)}
+                mobileTreeOpen={mobileTreeOpen}
+                onOpenMobileTree={() => setMobileTreeOpen(true)}
+                onPrompt={sendPrompt}
+                onAbort={abortRun}
+                {...(notices[instance.instanceId] ? { composerNotice: notices[instance.instanceId] } : {})}
+                {...(composerPrefill && composerPrefill.instanceId === instance.instanceId
+                  ? { composerPrefill }
+                  : {})}
+                {...(completions[instance.instanceId] ? { completion: completions[instance.instanceId] } : {})}
+                {...(fileCompletions[instance.instanceId]
+                  ? { fileCompletion: fileCompletions[instance.instanceId] }
+                  : {})}
+                onQueryFiles={(prefix) => queryFiles(instance.instanceId, prefix)}
+                onLoadOlder={() => loadOlder(instance.instanceId)}
+                onFetchBody={(entryId, part) => fetchBody(instance.instanceId, entryId, part)}
+                onCommand={(action) => openLifecycle(instance.instanceId, action)}
+                headerControls={
+                  <ConfigPanel
+                    instance={instance}
+                    completion={completions[instance.instanceId]}
+                    state={configs[instance.instanceId]}
+                    info={infos[instance.instanceId]}
+                    thinkingLevel={effectiveTranscript.thinkingLevel}
+                    theme={theme}
+                    onThemeChange={changeTheme}
+                    onInfo={(action) => {
+                      send({ v: 1, type: "cmd.info", instanceId: instance.instanceId, requestId: crypto.randomUUID(), action })
+                    }}
+                    onRun={(action, extra) => {
+                      const requestId = crypto.randomUUID()
+                      if (extra.value !== undefined) configRequests.current.set(requestId, extra.value)
+                      send({
+                        v: 1,
+                        type: "cmd.config",
+                        instanceId: instance.instanceId,
+                        requestId,
+                        action,
+                        ...(extra.value !== undefined ? { value: extra.value } : {}),
+                        ...(extra.instructions !== undefined ? { instructions: extra.instructions } : {}),
+                      })
+                    }}
+                  />
+                }
+                interactionDock={
+                  <InteractionCards
+                    cards={interactions[instance.instanceId] ?? emptyInteractions}
+                    onSubmit={answerInteraction}
+                  />
+                }
+              />
+              <LifecycleSheet
+                sheet={sheet}
+                instance={instance}
+                onConfirm={() => {
+                  if (sheet.step === "confirm") runLifecycle(instance.instanceId, sheet.action)
+                }}
+                onPick={(option) => {
+                  if (sheet.step === "pick") runLifecycle(instance.instanceId, sheet.action, option.id, option.label)
+                }}
+                onCancel={() => {
+                  sheetInstance.current = undefined
+                  setSheet({ step: "closed" })
+                }}
+              />
+            </>
+          ) : (
+            <>
+              <header className="ws-header">
+                <div className="ws-header-left">
+                  <button
+                    type="button"
+                    className="mobile-tree-btn"
+                    aria-label="Open instance tree"
+                    aria-expanded={mobileTreeOpen}
+                    onClick={() => setMobileTreeOpen(true)}
+                  >
+                    ☰
+                  </button>
+                  <div className="ws-breadcrumb">
+                    <div className="ws-title-row">
+                      <h1 className="ws-instance-title">PiSwitch</h1>
                     </div>
-                  ))}
+                    <div className="ws-path-sub">
+                      {count === 0 ? "Waiting for terminal instances" : "Select an instance from the tree"}
+                    </div>
+                  </div>
+                </div>
+                <div className="ws-header-right">
+                  <div className="segmented" role="group" aria-label="Color scheme">
+                    {(["light dark", "light", "dark"] as const).map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        aria-pressed={theme === option}
+                        onClick={() => changeTheme(option)}
+                      >
+                        {option === "light dark" ? "System" : option === "light" ? "Light" : "Dark"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </header>
+
+              {treeNotice ? (
+                <div className="state-banner info" role="status">
+                  <span>{treeNotice}</span>
+                  <button type="button" className="btn" onClick={() => setTreeNotice(undefined)}>
+                    Dismiss
+                  </button>
+                </div>
+              ) : null}
+
+              <div className="empty-stage">
+                <section className="empty" aria-live="polite">
+                  <h2>{count === 0 ? "No live instances" : "No instance selected"}</h2>
+                  <p>
+                    {count === 0
+                      ? "Start pi with the PiSwitch extension attached. It appears in the tree under its machine and working directory."
+                      : "Pick a live or stale instance from the tree to view its transcript and send prompts."}
+                  </p>
+                  {count > 0 ? (
+                    <button type="button" className="btn primary mobile-tree-btn" onClick={() => setMobileTreeOpen(true)}>
+                      Browse instances
+                    </button>
+                  ) : null}
                 </section>
-              ))}
-            </nav>
-          </div>
-        )}
-      </main>
+              </div>
+            </>
+          )}
+        </main>
+      </div>
     </div>
   )
 }

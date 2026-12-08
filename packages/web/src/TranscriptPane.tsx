@@ -1,5 +1,5 @@
 import type { HistoryBlobPart, InstanceView, RecordBlock, TranscriptRecord } from "@piswitch/protocol"
-import { useLayoutEffect, useRef } from "react"
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Composer, type ComposerNotice } from "./ComposerView"
 import { LifecycleCommands } from "./LifecycleView"
 import { composerActions, type ComposerAction } from "./composer"
@@ -15,7 +15,7 @@ import {
 } from "./transcript"
 
 const ROLE_LABEL: Record<string, string> = {
-  user: "You",
+  user: "User",
   assistant: "Assistant",
   custom: "Message",
   toolResult: "Tool result",
@@ -37,24 +37,84 @@ function recordTone(record: TranscriptRecord): "normal" | "error" {
   return meta?.stopReason === "error" || meta?.stopReason === "aborted" ? "error" : "normal"
 }
 
+/** Render inline backticks safely into React nodes without HTML injection. */
+function InlineText({ text, keyPrefix }: { text: string; keyPrefix: string }) {
+  const parts = text.split(/(`[^`\n]+`)/g)
+  return (
+    <>
+      {parts.map((part, index) => {
+        if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+          return <code key={`${keyPrefix}-${index}`}>{part.slice(1, -1)}</code>
+        }
+        return <Fragment key={`${keyPrefix}-${index}`}>{part}</Fragment>
+      })}
+    </>
+  )
+}
+
+/** Split markdown-style fenced code blocks from prose while preserving plain text. */
+function RichText({ text, streamingCaret }: { text: string; streamingCaret?: boolean }) {
+  const segments: Array<{ kind: "text"; content: string } | { kind: "code"; lang: string; content: string }> = []
+  const fenceRegex = /```([^\n`]*)\n([\s\S]*?)```/g
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+
+  while ((match = fenceRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ kind: "text", content: text.slice(lastIndex, match.index) })
+    }
+    segments.push({ kind: "code", lang: match[1]?.trim() || "text", content: match[2] ?? "" })
+    lastIndex = fenceRegex.lastIndex
+  }
+  if (lastIndex < text.length) {
+    segments.push({ kind: "text", content: text.slice(lastIndex) })
+  }
+  if (segments.length === 0 && streamingCaret) {
+    return (
+      <p className="msg-text">
+        <span className="streaming-caret" aria-hidden="true" />
+      </p>
+    )
+  }
+
+  return (
+    <>
+      {segments.map((segment, index) => {
+        const isLast = index === segments.length - 1
+        if (segment.kind === "code") {
+          return (
+            <div className="code-block" key={index}>
+              <div className="code-block-head">
+                <span>Snippet</span>
+                <span>{segment.lang}</span>
+              </div>
+              <pre role="region" aria-label={`${segment.lang} code snippet`} tabIndex={0}>
+                <code>{segment.content}</code>
+              </pre>
+            </div>
+          )
+        }
+        return (
+          <p key={index} className="msg-text">
+            <InlineText text={segment.content} keyPrefix={`seg-${index}`} />
+            {isLast && streamingCaret ? <span className="streaming-caret" aria-hidden="true" /> : null}
+          </p>
+        )
+      })}
+    </>
+  )
+}
+
 function TextList({ blocks }: { blocks: RecordBlock[] }) {
   return (
     <>
       {blocks.map((block, index) =>
-        block.type === "text" ? (
-          <p key={index} className="msg-text">
-            {block.text}
-          </p>
-        ) : null,
+        block.type === "text" ? <RichText key={index} text={block.text} /> : null,
       )}
     </>
   )
 }
 
-/**
- * The one affordance for a body the projection capped: fetch it by entry id
- * when a person asks for it, and say what happened when it cannot be fetched.
- */
 function BodyControl({
   entryId,
   part,
@@ -68,15 +128,15 @@ function BodyControl({
   onFetchBody?(entryId: string, part: HistoryBlobPart): void
   label: string
 }) {
-  if (!entryId) return <p className="cap-note">The full body is not addressable.</p>
-  if (body?.state === "loading") return <p className="cap-note">Loading {label}…</p>
-  if (body?.state === "missing") return <p className="cap-note">The {label} is no longer on the terminal.</p>
+  if (!entryId) return <span className="cap-note">The full body is not addressable.</span>
+  if (body?.state === "loading") return <span className="cap-note">Loading {label}…</span>
+  if (body?.state === "missing") return <span className="cap-note">The {label} is no longer on the terminal.</span>
   if (body?.state === "ready" || body?.state === "image") return null
 
   return (
     <button
       type="button"
-      className="body-button"
+      className="chip-btn body-button"
       onClick={() => onFetchBody?.(entryId, part)}
       disabled={!onFetchBody}
     >
@@ -109,19 +169,27 @@ function ThinkingDisclosure({
             ▸
           </span>
           <strong>Thinking</strong>
-          {truncated && full === undefined ? <span className="muted">· capped</span> : null}
+          <span className="muted thinking-collapsed-hint">
+            · collapsed by default{truncated && full === undefined ? " · capped" : ""}
+          </span>
+          {truncated && full === undefined ? <span className="muted thinking-open-hint">· capped</span> : null}
         </span>
+        <span className="pill neutral thinking-expand-pill">Expand</span>
+        <span className="pill neutral thinking-collapse-pill">Collapse</span>
       </summary>
       <div className="disclosure-body">
         <p className="thinking-copy">{full ?? text}</p>
         {truncated ? (
-          <BodyControl
-            entryId={entryId}
-            part="thinking"
-            body={body}
-            onFetchBody={onFetchBody}
-            label="thinking"
-          />
+          <div className="cap-bar">
+            <span>Thinking preview capped</span>
+            <BodyControl
+              entryId={entryId}
+              part="thinking"
+              body={body}
+              onFetchBody={onFetchBody}
+              label="thinking"
+            />
+          </div>
         ) : null}
       </div>
     </details>
@@ -145,6 +213,7 @@ function ImageCard({
         <img src={`data:${body.mimeType};base64,${body.data}`} alt={body.mimeType || "image"} />
         <figcaption>
           <span className="mono">{body.mimeType}</span>
+          <span className="pill neutral">Loaded</span>
         </figcaption>
       </figure>
     )
@@ -187,7 +256,7 @@ function ToolResultCard({
           <span className="mono tool-name">{block.toolName}</span>
         </span>
         <span className="tool-status" data-status={block.isError ? "error" : "ok"}>
-          {block.isError ? "failed" : "done"}
+          {block.isError ? "✗ failed" : "✓ done"}
         </span>
       </summary>
       <div className="disclosure-body">
@@ -195,13 +264,16 @@ function ToolResultCard({
           <code>{full ?? block.text}</code>
         </pre>
         {block.truncated ? (
-          <BodyControl
-            entryId={entryId}
-            part="toolResult"
-            body={body}
-            onFetchBody={onFetchBody}
-            label="output"
-          />
+          <div className="cap-bar">
+            <span>{full ? "Full output loaded" : "Output capped in snapshot"}</span>
+            <BodyControl
+              entryId={entryId}
+              part="toolResult"
+              body={body}
+              onFetchBody={onFetchBody}
+              label="output"
+            />
+          </div>
         ) : null}
       </div>
     </details>
@@ -214,12 +286,63 @@ function MessageCard({ record, bodies, onFetchBody }: { record: TranscriptRecord
   const images = record.blocks.filter((block) => block.type === "image")
   const toolResults = record.blocks.filter((block) => block.type === "toolResult")
   const tone = recordTone(record)
+  const role = record.role ?? "custom"
+
+  if (tone === "error") {
+    return (
+      <article className="error-entry" role="status" data-tone="error" data-role={role}>
+        <span aria-hidden="true">⚠</span>
+        <div className="msg-body" style={{ flex: 1 }}>
+          <strong>{ROLE_LABEL[role] ?? role} error</strong>
+          <TextList blocks={texts} />
+          {toolResults.map((block, index) =>
+            block.type === "toolResult" ? (
+              <ToolResultCard
+                key={index}
+                block={block}
+                entryId={record.entryId}
+                bodies={bodies}
+                onFetchBody={onFetchBody}
+              />
+            ) : null,
+          )}
+        </div>
+      </article>
+    )
+  }
+
+  if (role === "toolResult" && thinking.length === 0 && texts.length === 0 && images.length === 0 && toolResults.length > 0) {
+    return (
+      <>
+        {toolResults.map((block, index) =>
+          block.type === "toolResult" ? (
+            <ToolResultCard
+              key={index}
+              block={block}
+              entryId={record.entryId}
+              bodies={bodies}
+              onFetchBody={onFetchBody}
+            />
+          ) : null,
+        )}
+      </>
+    )
+  }
+
+  const cardClass = role === "user" ? "msg-card msg-user" : "msg-card"
 
   return (
-    <article className="msg-card" data-tone={tone} data-role={record.role ?? "custom"}>
+    <article className={cardClass} data-tone={tone} data-role={role}>
       <div className="msg-header">
-        <span className="msg-role">{ROLE_LABEL[record.role ?? "custom"] ?? record.role}</span>
-        {record.origin ? <span className="origin-tag" data-origin={record.origin}>{record.origin}</span> : null}
+        <span className="msg-role">
+          {ROLE_LABEL[role] ?? role}
+          {record.origin ? (
+            <span className={`origin-tag ${record.origin}`} data-origin={record.origin}>
+              from {record.origin}
+            </span>
+          ) : null}
+        </span>
+        {record.entryId ? <span className="mono">{record.entryId}</span> : null}
       </div>
 
       {thinking.map((block, index) =>
@@ -235,9 +358,11 @@ function MessageCard({ record, bodies, onFetchBody }: { record: TranscriptRecord
         ) : null,
       )}
 
-      <div className="msg-body">
-        <TextList blocks={texts} />
-      </div>
+      {texts.length > 0 ? (
+        <div className="msg-body">
+          <TextList blocks={texts} />
+        </div>
+      ) : null}
 
       {images.map((block, index) =>
         block.type === "image" ? (
@@ -274,7 +399,7 @@ function ToolCard({ item }: { item: Extract<TranscriptItem, { kind: "tool" }> })
           {summary ? <span className="mono tool-summary">{summary}</span> : null}
         </span>
         <span className="tool-status" data-status={item.status}>
-          {item.status === "running" ? "running…" : item.status === "error" ? "failed" : "done"}
+          {item.status === "running" ? "running…" : item.status === "error" ? "✗ failed" : "✓ done"}
           {typeof item.durationMs === "number" ? ` · ${item.durationMs} ms` : ""}
         </span>
       </summary>
@@ -311,15 +436,12 @@ function StreamingCard({ stream }: { stream: StreamingTurn }) {
     <article className="msg-card" data-role="assistant" data-streaming="true">
       <div className="msg-header">
         <span className="msg-role">Assistant</span>
-        <span className="muted">streaming</span>
+        <span className="mono">streaming</span>
       </div>
       {stream.thinking.length > 0 ? <ThinkingDisclosure text={stream.thinking} truncated={false} /> : null}
       {stream.text.length > 0 ? (
         <div className="msg-body">
-          <p className="msg-text">
-            {stream.text}
-            <span className="streaming-caret" aria-hidden="true" />
-          </p>
+          <RichText text={stream.text} streamingCaret />
         </div>
       ) : null}
     </article>
@@ -332,14 +454,70 @@ function Item({ item, bodies, onFetchBody }: { item: TranscriptItem } & BodyLook
   return <CompactionNotice item={item} />
 }
 
+function SessionMenuPopover({
+  onCommand,
+  disabled,
+}: {
+  onCommand(action: LifecycleAction): void
+  disabled: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false)
+    }
+    document.addEventListener("pointerdown", onPointerDown)
+    document.addEventListener("keydown", onKeyDown)
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown)
+      document.removeEventListener("keydown", onKeyDown)
+    }
+  }, [open])
+
+  return (
+    <div className="header-popover-anchor" ref={containerRef}>
+      <button
+        type="button"
+        className="btn"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        disabled={disabled}
+        onClick={() => setOpen((current) => !current)}
+      >
+        Session ▾
+      </button>
+      {open ? (
+        <div className="header-popover header-popover-menu" role="menu" aria-label="Session lifecycle actions">
+          <LifecycleCommands
+            onCommand={(action) => {
+              setOpen(false)
+              onCommand(action)
+            }}
+          />
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export interface TranscriptPaneProps {
   instance: InstanceView
+  machineName?: string
   transcript: TranscriptState
   onClose(): void
+  mobileTreeOpen?: boolean
+  onOpenMobileTree?(): void
   /** Omitted by the static render tests; the app always supplies both. */
   onPrompt?(action: ComposerAction, text: string): void
   onAbort?(): void
   composerNotice?: ComposerNotice
+  composerPrefill?: { id: number; text: string } | undefined
   /** The instance's bounded command/model/thinking lists, for `/`. */
   completion?: InstanceCompletion
   /** The answer to the current `@` query, if one is open. */
@@ -352,22 +530,31 @@ export interface TranscriptPaneProps {
   onFetchBody?(entryId: string, part: HistoryBlobPart): void
   /** Run one of the seven lifecycle commands against this instance. */
   onCommand?(action: LifecycleAction): void
+  /** Header controls popover (model/thinking/theme/info) rendered in `.ws-header-right`. */
+  headerControls?: ReactNode
+  /** Open interaction cards docked directly above the composer in `#bottom-stack`. */
+  interactionDock?: ReactNode
 }
 
-/** The transcript is a bounded scrollport with a floor: #12's layout rules. */
 export function TranscriptPane({
   instance,
+  machineName,
   transcript,
   onClose,
+  mobileTreeOpen = false,
+  onOpenMobileTree,
   onPrompt,
   onAbort,
   composerNotice,
+  composerPrefill,
   completion,
   fileCompletion,
   onQueryFiles,
   onLoadOlder,
   onFetchBody,
   onCommand,
+  headerControls,
+  interactionDock,
 }: TranscriptPaneProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickToBottom = useRef(true)
@@ -378,9 +565,9 @@ export function TranscriptPane({
 
   const history = transcript.history
   const empty = transcript.items.length === 0 && !transcript.streaming
+  const running = transcript.run === "running"
+  const stale = instance.state !== "live"
 
-  // A page lands above what is drawn: hold the reader's place instead of
-  // jumping, and follow the tail only while they are at the bottom of it.
   useLayoutEffect(() => {
     const element = scrollRef.current
     if (!element) return
@@ -409,35 +596,78 @@ export function TranscriptPane({
     if (element.scrollTop < EDGE_PX && history?.hasOlder && !history.loading) onLoadOlder?.()
   }
 
+  const pillLabel = stale ? "Stale · read-only" : running ? "Live · Running" : "Live"
+  const pillClass = stale ? "pill stale" : "pill live"
+
   return (
     <section className="pane" aria-label={`Transcript of ${instance.name}`}>
-      <header className="pane-header">
-        <button type="button" className="back-button" onClick={onClose}>
-          ← Instances
-        </button>
-        <div>
-          <h2 className="pane-title">{instance.name}</h2>
-          <p className="pane-meta">
-            <span className="mono">{instance.cwd.label}</span>
-            <span className="state-badge" data-state={instance.state}>
-              <span className="state-mark" aria-hidden="true" />
-              {instance.state === "live" ? "Live" : "Stale · read-only"}
-            </span>
-            {transcript.thinkingLevel ? <span>thinking {transcript.thinkingLevel}</span> : null}
-            {transcript.run === "running" ? <span className="run-badge">Running</span> : null}
-          </p>
+      <header className="ws-header">
+        <div className="ws-header-left">
+          <button
+            type="button"
+            className="mobile-tree-btn"
+            aria-label="Open instance tree"
+            aria-expanded={mobileTreeOpen}
+            onClick={onOpenMobileTree ?? onClose}
+          >
+            ☰
+          </button>
+          <div className="ws-breadcrumb">
+            <div className="ws-title-row">
+              <span className={`status-dot ${instance.state}`} aria-hidden="true" />
+              <h1 className="ws-instance-title">{instance.name}</h1>
+              <span className={pillClass}>{pillLabel}</span>
+            </div>
+            <div className="ws-path-sub">
+              {machineName ? `${machineName} · ` : ""}
+              {instance.cwd.label}
+              {transcript.thinkingLevel ? ` · thinking ${transcript.thinkingLevel}` : ""}
+            </div>
+          </div>
         </div>
-        {onCommand ? <LifecycleCommands onCommand={onCommand} /> : null}
+
+        <div className="ws-header-right">
+          {instance.model ? (
+            <span className="pill neutral mono ws-model-chip">
+              {instance.model}
+              {transcript.thinkingLevel ? ` · ${transcript.thinkingLevel}` : ""}
+            </span>
+          ) : null}
+          {headerControls}
+          {onCommand ? <SessionMenuPopover onCommand={onCommand} disabled={stale} /> : null}
+          {onCommand ? (
+            <button
+              type="button"
+              className="btn danger-soft"
+              disabled={stale}
+              onClick={() => onCommand("quit")}
+            >
+              Quit pi
+            </button>
+          ) : null}
+        </div>
       </header>
 
-      <div className="transcript" ref={scrollRef} onScroll={onScroll}>
+      {stale ? (
+        <div className="state-banner stale" role="status">
+          <span>
+            <strong>Stale · read-only</strong> — Heartbeats stopped. Commands disabled until the terminal reconnects.
+          </span>
+          <span className="pill stale">Read-only</span>
+        </div>
+      ) : null}
+
+      <div className="transcript-scroll" ref={scrollRef} onScroll={onScroll}>
         <div className="transcript-inner">
           {history?.hasOlder ? (
-            <div className="history-more">
-              <button type="button" className="body-button" onClick={onLoadOlder} disabled={history.loading}>
-                {history.loading ? "Loading earlier messages…" : "Load earlier messages"}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="history-pager"
+              onClick={onLoadOlder}
+              disabled={history.loading}
+            >
+              {history.loading ? "Loading earlier messages…" : "↑ Load earlier messages"}
+            </button>
           ) : null}
 
           {history?.notice ? (
@@ -457,6 +687,7 @@ export function TranscriptPane({
               Waiting for the first message. Type in the terminal and it appears here.
             </p>
           ) : null}
+
           {transcript.items.map((item) => (
             <Item key={item.id} item={item} bodies={transcript.bodies} onFetchBody={onFetchBody} />
           ))}
@@ -464,19 +695,28 @@ export function TranscriptPane({
         </div>
       </div>
 
-      {onPrompt ? (
-        <Composer
-          actions={composerActions(transcript.run === "running")}
-          streaming={transcript.run === "running"}
-          queue={transcript.queue}
-          disabled={instance.state !== "live"}
-          {...(composerNotice ? { notice: composerNotice } : {})}
-          {...(completion ? { completion } : {})}
-          {...(fileCompletion ? { fileCompletion } : {})}
-          {...(onQueryFiles ? { onQueryFiles } : {})}
-          onSend={onPrompt}
-          onAbort={onAbort ?? (() => {})}
-        />
+      {interactionDock || onPrompt ? (
+        <div id="bottom-stack">
+          {interactionDock}
+          {onPrompt ? (
+            <Composer
+              actions={composerActions(running)}
+              streaming={running}
+              queue={transcript.queue}
+              disabled={stale}
+              modelLabel={instance.model ?? undefined}
+              thinkingLevel={transcript.thinkingLevel}
+              cwdLabel={instance.cwd.label}
+              {...(composerNotice ? { notice: composerNotice } : {})}
+              {...(composerPrefill ? { prefill: composerPrefill } : {})}
+              {...(completion ? { completion } : {})}
+              {...(fileCompletion ? { fileCompletion } : {})}
+              {...(onQueryFiles ? { onQueryFiles } : {})}
+              onSend={onPrompt}
+              onAbort={onAbort ?? (() => {})}
+            />
+          ) : null}
+        </div>
       ) : null}
     </section>
   )

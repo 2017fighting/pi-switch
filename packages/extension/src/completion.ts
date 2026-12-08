@@ -249,6 +249,10 @@ export interface CompletionSource {
   models(): CompletionModel[]
   /** pi's thinking levels for the current model. */
   thinkingLevels(): string[]
+  /** Active `provider/id` model on this instance, if any. */
+  currentModel?(): string | null
+  /** Active thinking level on this instance, if any. */
+  currentThinkingLevel?(): string | undefined
   /** The session working directory the file walk runs under. */
   cwd(): string
 }
@@ -278,12 +282,16 @@ export class CompletionBridge {
 
   /** The bounded lists as one frame: pi's built-ins first, then pi's discovered commands. */
   listEvent(): CompletionListEvent {
+    const currentModel = this.#source.currentModel?.()
+    const currentThinkingLevel = this.#source.currentThinkingLevel?.()
     return {
       v: PROTOCOL_VERSION,
       type: "completion.list",
       commands: [...BUILTIN_COMMANDS, ...this.#source.commands()],
       models: this.#source.models(),
       thinkingLevels: this.#source.thinkingLevels(),
+      ...(currentModel !== undefined ? { currentModel } : {}),
+      ...(currentThinkingLevel !== undefined ? { currentThinkingLevel } : {}),
     }
   }
 

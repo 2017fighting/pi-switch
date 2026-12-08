@@ -407,6 +407,7 @@ export function startServer(options: ServerOptions): RunningServer {
           machine: hello.machine,
           cwd: hello.cwd,
           name: hello.name,
+          ...(hello.model !== undefined ? { model: hello.model } : {}),
         },
         client,
       )
@@ -716,7 +717,7 @@ export function startServer(options: ServerOptions): RunningServer {
         // A machine rename renames every instance the machine hosts; a session
         // rename renames the one this socket is.
         if (frame.machine) hub.renameMachine(socket.data.instanceId, frame.machine)
-        else hub.rename(socket.data.instanceId, frame.name)
+        else hub.rename(socket.data.instanceId, frame.name, frame.model)
       }
       return
     }

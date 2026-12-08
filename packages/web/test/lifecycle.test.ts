@@ -14,6 +14,8 @@ import {
   sessionPickerOptions,
   sessionTreeRequest,
   sheetOpened,
+  treeDisplayOptions,
+  treePickerOptions,
   treePickerOptions,
   type LifecycleAction,
 } from "../src/lifecycle"
@@ -44,10 +46,11 @@ describe("the seven lifecycle commands", () => {
     }
   })
 
-  test("the three that end the instance or close pi confirm first", () => {
+  test("the four that end the instance or close pi without picking confirm first", () => {
     const confirming = LIFECYCLE_COMMANDS.filter((command) => command.confirmation).map((command) => command.action)
-    expect(confirming).toEqual(["new", "reload", "quit"])
+    expect(confirming).toEqual(["new", "clone", "reload", "quit"])
     expect(opensPicker("resume")).toBe(true)
+    expect(opensPicker("clone")).toBe(false)
     expect(opensPicker("new")).toBe(false)
 
     // Only a tree move keeps the instance: it moves the leaf inside the session.
@@ -74,7 +77,7 @@ describe("the seven lifecycle commands", () => {
     const pickers = Object.fromEntries(
       LIFECYCLE_COMMANDS.filter((command) => command.picker).map((command) => [command.action, command.picker!.source]),
     )
-    expect(pickers).toEqual({ resume: "sessions", tree: "tree", fork: "forkPoints", clone: "forkPoints" })
+    expect(pickers).toEqual({ resume: "sessions", tree: "tree", fork: "forkPoints" })
   })
 })
 
@@ -140,7 +143,32 @@ describe("picker options", () => {
     ])
   })
 
-  test("fork and clone offer only the points a branch can start from", () => {
+  test("treeDisplayOptions keeps linear chains flat, skips bookkeeping noise, and indents only on branches", () => {
+    const entries: SessionTreeEntry[] = [
+      { entryId: "u1", parentId: null, kind: "message", role: "user", depth: 0, preview: "root prompt", at: 1 },
+      { entryId: "mc1", parentId: "u1", kind: "model_change", role: null, depth: 1, preview: "model_change", at: 2 },
+      { entryId: "a1", parentId: "mc1", kind: "message", role: "assistant", depth: 2, preview: "first reply", at: 3 },
+      { entryId: "u2", parentId: "a1", kind: "message", role: "user", depth: 3, preview: "branch A", at: 4 },
+      { entryId: "a2", parentId: "u2", kind: "message", role: "assistant", depth: 4, preview: "reply A", at: 5 },
+      { entryId: "u3", parentId: "a1", kind: "message", role: "user", depth: 3, preview: "branch B", at: 6 },
+      { entryId: "a3", parentId: "u3", kind: "message", role: "assistant", depth: 4, preview: "reply B", at: 7 },
+    ]
+
+    const display = treeDisplayOptions(entries, "a3")
+    // Bookkeeping entry mc1 is omitted because it is not the leaf
+    expect(display.map((o) => o.id)).toEqual(["u1", "a1", "u2", "a2", "u3", "a3"])
+    // u1 -> a1 is linear -> indent 0; u2 and u3 fork from a1 -> indent 1; their linear children stay at indent 1
+    expect(display.map((o) => [o.id, o.indent, o.connector ?? null, o.active, o.isCurrent])).toEqual([
+      ["u1", 0, null, true, false],
+      ["a1", 0, null, true, false],
+      ["u2", 1, "├─ ", false, false],
+      ["a2", 1, null, false, false],
+      ["u3", 1, "└─ ", true, false],
+      ["a3", 1, null, true, true],
+    ])
+  })
+
+  test("fork offers only the user message points a branch can start from", () => {
     const entries: SessionTreeEntry[] = [
       { entryId: "entry-1", parentId: null, kind: "message", role: "user", depth: 0, preview: "first", at: 1 },
       { entryId: "entry-2", parentId: "entry-1", kind: "message", role: "assistant", depth: 1, preview: "second", at: 2 },

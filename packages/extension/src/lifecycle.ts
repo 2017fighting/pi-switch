@@ -63,6 +63,8 @@ export interface LifecycleTarget {
   /** The sessions on this machine a `/resume` picker can switch to. */
   listSessions(): Promise<SessionSummary[]>
   sessionTree(): SessionTree
+  /** Current leaf entry id for `/clone` when no explicit entryId is sent. */
+  leafId?(): string | null
 }
 
 export type LifecycleResponse = ResSessionEvent | ResSessionListEvent | ResSessionTreeEvent | ResErrorEvent
@@ -175,7 +177,8 @@ export class LifecycleBridge {
   }
 
   async #session(command: CmdSession): Promise<void> {
-    if (sessionTargetMissing(command)) {
+    const cloneLeaf = command.action === "clone" ? (command.entryId ?? this.#target.leafId?.() ?? undefined) : undefined
+    if (sessionTargetMissing(command) || (command.action === "clone" && !cloneLeaf)) {
       this.#fail(command.requestId, "session_target_missing")
       return
     }
@@ -207,7 +210,7 @@ export class LifecycleBridge {
       case "fork":
         return (await this.#target.fork(required(command.entryId), "before")).cancelled
       case "clone":
-        return (await this.#target.fork(required(command.entryId), "at")).cancelled
+        return (await this.#target.fork(required(command.entryId ?? this.#target.leafId?.() ?? undefined), "at")).cancelled
       case "reload":
         await this.#target.reload()
         return false

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { PROTOCOL_VERSION } from "@piswitch/protocol"
 import { applyConfigResult, configNotice, modelOptions, thinkingOptions } from "../src/config"
-import type { InstanceCompletion } from "../src/completion"
+import { applyCompletionList, type InstanceCompletion } from "../src/completion"
 
 const completion: InstanceCompletion = {
   seq: 1,
@@ -61,5 +61,21 @@ describe("the configuration panel's data", () => {
   test("a settings readout is carried through untouched for the panel to render", () => {
     const state = applyConfigResult({}, result({ action: "settings", settingsText: '{\n  "apiKey": "[redacted]"\n}\n' }))
     expect(state.settings?.settingsText).toContain("[redacted]")
+  })
+
+  test("completion lists preserve currentModel and currentThinkingLevel", () => {
+    const applied = applyCompletionList(undefined, {
+      v: PROTOCOL_VERSION,
+      type: "completion.list",
+      seq: 2,
+      instanceId: "instance-1",
+      commands: [],
+      models: completion.models,
+      thinkingLevels: completion.thinkingLevels,
+      currentModel: "anthropic/claude-sonnet-4",
+      currentThinkingLevel: "high",
+    })
+    expect(applied.currentModel).toBe("anthropic/claude-sonnet-4")
+    expect(applied.currentThinkingLevel).toBe("high")
   })
 })

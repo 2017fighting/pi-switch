@@ -41,6 +41,13 @@ describe("the bounded completion lists", () => {
     expect(checkWrite(completionListSchema, frame)).toBe(true)
     expect(checkRead(completionListSchema, frame)).toBe(true)
     expect(checkWrite(completionListSchema, list)).toBe(false)
+    expect(
+      checkWrite(completionListEventSchema, {
+        ...list,
+        currentModel: "anthropic/claude-sonnet-4",
+        currentThinkingLevel: "high",
+      }),
+    ).toBe(true)
   })
 
   test("a command names one of the four kinds and says whether it is available", () => {

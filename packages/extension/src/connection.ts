@@ -223,13 +223,14 @@ export class ExtensionConnection {
     }, delay)
   }
 
-  /** pi's session name changed; the server fans this out as `instance.updated`. */
-  rename(name: string): void {
+  /** pi's session name or model changed; the server fans this out as `instance.updated`. */
+  rename(name: string, model?: string | null): void {
     if (!this.#socket || this.#socket.readyState !== WebSocket.OPEN) return
     const frame: InstanceUpdateRequest = {
       v: PROTOCOL_VERSION,
       type: "instance.updated",
       name,
+      ...(model !== undefined ? { model } : {}),
     }
     this.#sendChunked(frame)
   }

@@ -270,7 +270,7 @@ export type SessionTargetField = "sessionPath" | "entryId"
  */
 export function sessionTargetField(action: SessionAction): SessionTargetField | undefined {
   if (action === "resume") return "sessionPath"
-  if (action === "tree" || action === "fork" || action === "clone") return "entryId"
+  if (action === "tree" || action === "fork") return "entryId"
   return undefined
 }
 
@@ -592,6 +592,7 @@ export const helloExtensionSchema = Type.Object(
     machine: machineSchema,
     cwd: cwdSchema,
     name: Type.String(),
+    model: Type.Optional(Type.Union([Type.String(), Type.Null()])),
   },
   { additionalProperties: false },
 )
@@ -642,6 +643,7 @@ export const instanceUpdateRequestSchema = Type.Object(
     v: Type.Literal(PROTOCOL_VERSION),
     type: Type.Literal("instance.updated"),
     name: Type.String(),
+    model: Type.Optional(Type.Union([Type.String(), Type.Null()])),
     machine: Type.Optional(machineSchema),
   },
   { additionalProperties: false },
@@ -1147,6 +1149,8 @@ const completionListFields: SessionPayload = {
   commands: Type.Array(completionCommandSchema),
   models: Type.Array(completionModelSchema),
   thinkingLevels: Type.Array(Type.String()),
+  currentModel: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  currentThinkingLevel: Type.Optional(Type.String()),
 }
 
 /** The extension writes the lists: the socket is the instance, so no ids. */

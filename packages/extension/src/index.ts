@@ -123,9 +123,12 @@ export default function piSwitch(pi: ExtensionAPI) {
     completion = undefined
   }
 
+  const modelRef = (ctx: ExtensionContext): string | null =>
+    ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null
+
   const announceName = (ctx: ExtensionContext, name: string | undefined) => {
     if (!connection) return
-    connection.rename(name ?? defaultInstanceName(ctx.cwd, ctx.model?.id))
+    connection.rename(name ?? defaultInstanceName(ctx.cwd, ctx.model?.id), modelRef(ctx))
   }
 
   const announceHead = (ctx: ExtensionContext) => {
@@ -195,6 +198,7 @@ export default function piSwitch(pi: ExtensionAPI) {
         machine: config.machine,
         cwd: cwdDescriptor(ctx.cwd),
         name,
+        model: modelRef(ctx),
       },
       onCommand: (frame) => {
         commands?.handleFrame(frame)
@@ -208,6 +212,7 @@ export default function piSwitch(pi: ExtensionAPI) {
       },
       onOpen: () => {
         announceHead(ctx)
+        established.sendEvent({ v: PROTOCOL_VERSION, type: "session.thinking_level", level: pi.getThinkingLevel() })
         completion?.push()
       },
       onHeartbeat: () => {
@@ -269,11 +274,18 @@ export default function piSwitch(pi: ExtensionAPI) {
           if (slash <= 0) return false
           const model = ctx.modelRegistry.find(reference.slice(0, slash), reference.slice(slash + 1))
           if (!model) return false
-          return pi.setModel(model)
+          const ok = await pi.setModel(model)
+          if (ok) {
+            connection?.rename(pi.getSessionName() ?? defaultInstanceName(ctx.cwd, model.id), reference)
+            completion?.push()
+          }
+          return ok
         },
         setThinkingLevel: (level) => {
           if (!supportedThinkingLevels(ctx.model).includes(level)) return false
           pi.setThinkingLevel(level as Parameters<typeof pi.setThinkingLevel>[0])
+          bridge?.handle({ type: "thinking_level_select", level })
+          completion?.push()
           return true
         },
         setSessionName: (name) => pi.setSessionName(name),
@@ -293,11 +305,16 @@ export default function piSwitch(pi: ExtensionAPI) {
         // the action until pi runs this extension's command (#24).
         newSession: () => commandContext.run((command) => command.newSession()),
         switchSession: (sessionPath) => commandContext.run((command) => command.switchSession(sessionPath)),
-        navigateTree: (entryId) => commandContext.run((command) => command.navigateTree(entryId)),
+        navigateTree: async (entryId) => {
+          const outcome = await commandContext.run((command) => command.navigateTree(entryId))
+          if (!outcome.cancelled) announceHead(ctx)
+          return outcome
+        },
         fork: (entryId, position) => commandContext.run((command) => command.fork(entryId, { position })),
         reload: () => commandContext.run((command) => command.reload()),
         // `shutdown` needs no command context, and pi defers it until the run settles.
         shutdown: () => ctx.shutdown(),
+        leafId: () => sessionContext?.sessionManager.getLeafId() ?? null,
         listSessions: async () => {
           const { SessionManager } = await import("@earendil-works/pi-coding-agent")
           const sessions = await SessionManager.list(ctx.cwd)
@@ -326,6 +343,8 @@ export default function piSwitch(pi: ExtensionAPI) {
             name: model.name,
           })),
         thinkingLevels: () => supportedThinkingLevels(ctx.model),
+        currentModel: () => modelRef(sessionContext ?? ctx),
+        currentThinkingLevel: () => pi.getThinkingLevel(),
         cwd: () => sessionContext?.cwd ?? ctx.cwd,
       },
       send: (frame) => established.sendFrame(frame),
@@ -422,6 +441,12 @@ export default function piSwitch(pi: ExtensionAPI) {
 
   pi.on("thinking_level_select", (event) => {
     bridge?.handle({ type: "thinking_level_select", level: event.level })
+    completion?.push()
+  })
+
+  pi.on("model_select", (_event, ctx) => {
+    announceName(ctx, pi.getSessionName())
+    completion?.push()
   })
 
   process.once("exit", () => {
