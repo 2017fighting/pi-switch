@@ -102,6 +102,17 @@ describe("running /piswitch commands", () => {
     expect(harness.getReconnects()).toBe(1)
     expect(harness.notes[1]!.level).toBe("error")
   })
+
+  test("status names the PISWITCH_SERVER override, and saving a server says the env still wins", async () => {
+    const harness = createHarness({}, { PISWITCH_SERVER: "wss://env.example.test" })
+    await runPiSwitchCommand("status", harness.target)
+    expect(harness.notes[0]!.message).toContain("wss://env.example.test (PISWITCH_SERVER env)")
+
+    await runPiSwitchCommand("server wss://file.example.test", harness.target)
+    expect(harness.getReconnects()).toBe(1)
+    expect(harness.getConfig().server).toBe("wss://file.example.test")
+    expect(harness.notes[1]!.message).toContain("PISWITCH_SERVER env currently overrides")
+  })
 })
 
 describe("first-run onboarding guidance", () => {

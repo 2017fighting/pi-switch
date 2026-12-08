@@ -93,14 +93,17 @@ If no token is configured yet, pi shows a dim `pi-switch: no token` status
 line and a one-time onboarding notice. You can configure and connect live
 inside `pi` without restarting:
 
-- `/piswitch` or `/piswitch status` — show connection state, machine id, server, and config path
+- `/piswitch` or `/piswitch status` — show connection state, machine id, server (and where it came from), and config path
 - `/piswitch setup <ws-url> <token> [machine-name]` — save settings and connect immediately
 - `/piswitch server <ws-url>` / `/piswitch token <token>` — update either field and reconnect
 - `/piswitch machine <name>` (or `/piswitch-machine <name>`) — rename the machine in `pi-switch.json`; every other pi on the machine picks up the change on its next heartbeat
 
-The token comes from `PISWITCH_TOKEN` when that is set and from the file's
-`token` otherwise, so one machine can point at one server without exporting a
-variable in every shell.
+The server URL and token each come from the environment when set
+(`PISWITCH_SERVER`, `PISWITCH_TOKEN`) and from the file's `server` and `token`
+otherwise, so one machine can point at one server without exporting a variable
+in every shell. An env value wins over the file, is validated, and
+`/piswitch status` names it when it is in effect; the file still holds the
+fallback every other shell uses.
 
 ### A single binary & release bundle
 

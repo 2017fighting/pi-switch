@@ -119,6 +119,31 @@ export function resolveToken(config: PiSwitchConfig, env: Environment = process.
   return fromFile.length > 0 ? fromFile : undefined
 }
 
+/** Which input supplied the server URL, for `/piswitch status` to name it. */
+export type ServerSource = "env" | "config"
+
+export interface ResolvedServer {
+  server: string
+  source: ServerSource
+}
+
+/**
+ * The URL to dial: `PISWITCH_SERVER` when set, validated here so a typo fails
+ * at connect time instead of dialing somewhere unintended, and the file's
+ * `server` otherwise. Env wins for the same reason `PISWITCH_TOKEN` does: a
+ * single shell can point at a different server without rewriting the file
+ * every pi on this machine reads.
+ */
+export function resolveServer(config: PiSwitchConfig, env: Environment = process.env): ResolvedServer {
+  const fromEnvironment = env.PISWITCH_SERVER?.trim()
+  if (!fromEnvironment) return { server: config.server, source: "config" }
+  try {
+    return { server: validateServerUrl(fromEnvironment), source: "env" }
+  } catch (error) {
+    throw new Error(`PISWITCH_SERVER: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 /**
  * The machine as the file now says it, for the heartbeat that keeps other pi
  * processes on this machine in step. Undefined when the file cannot be read or

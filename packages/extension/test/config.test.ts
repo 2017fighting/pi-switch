@@ -8,6 +8,7 @@ import {
   configFile,
   loadOrCreateConfig,
   loadOrCreateConfigWithStatus,
+  resolveServer,
   resolveToken,
   writeConnectionConfig,
 } from "../src/config"
@@ -98,5 +99,23 @@ describe("pi-switch config", () => {
     expect(resolveToken(config, {})).toBe("file-token")
     expect(resolveToken(config, { PISWITCH_TOKEN: "env-token" })).toBe("env-token")
     expect(resolveToken({ ...config, token: "" }, {})).toBeUndefined()
+  })
+
+  test("the environment server overrides the file server and is validated", () => {
+    const config = {
+      machine: { id: "machine-fixed", name: "desk" },
+      server: "ws://file.test:7777",
+      token: "file-token",
+    }
+    expect(resolveServer(config, {})).toEqual({ server: "ws://file.test:7777", source: "config" })
+    expect(resolveServer(config, { PISWITCH_SERVER: "  " })).toEqual({
+      server: "ws://file.test:7777",
+      source: "config",
+    })
+    expect(resolveServer(config, { PISWITCH_SERVER: " wss://env.test " })).toEqual({
+      server: "wss://env.test",
+      source: "env",
+    })
+    expect(() => resolveServer(config, { PISWITCH_SERVER: "https://env.test" })).toThrow("PISWITCH_SERVER")
   })
 })

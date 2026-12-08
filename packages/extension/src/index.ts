@@ -12,6 +12,7 @@ import {
   loadOrCreateConfig,
   loadOrCreateConfigWithStatus,
   readMachine,
+  resolveServer,
   resolveToken,
   writeConnectionConfig,
   writeMachineName,
@@ -211,6 +212,15 @@ export default function piSwitch(pi: ExtensionAPI) {
     }
 
     const { config: loadedConfig, created } = loaded
+    let server: string
+    try {
+      server = resolveServer(loadedConfig).server
+    } catch (error) {
+      connectionStatus = { phase: "error", reason: "config error" }
+      showPiSwitchStatus(ctx.ui, connectionStatus, 0)
+      note(error instanceof Error ? error.message : String(error), ctx)
+      return
+    }
     const token = resolveToken(loadedConfig)
     if (notifyOnboarding && !onboardingNotified && ctx.hasUI) {
       const guidance = firstRunGuidance({
@@ -249,7 +259,7 @@ export default function piSwitch(pi: ExtensionAPI) {
     refreshStatus()
 
     const established = new ExtensionConnection({
-      server: loadedConfig.server,
+      server,
       token,
       hello: {
         instanceId,
@@ -299,7 +309,7 @@ export default function piSwitch(pi: ExtensionAPI) {
     } catch (error) {
       connectionStatus = { phase: "error", reason: "dial error" }
       refreshStatus()
-      note(`could not connect to ${loadedConfig.server}: ${error instanceof Error ? error.message : String(error)}`, ctx)
+      note(`could not connect to ${server}: ${error instanceof Error ? error.message : String(error)}`, ctx)
       return
     }
 

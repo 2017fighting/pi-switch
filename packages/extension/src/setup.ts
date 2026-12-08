@@ -94,6 +94,8 @@ export function formatPiSwitchStatus(options: {
     : options.config.token.trim()
       ? "pi-switch.json"
       : "missing"
+  const envServer = env.PISWITCH_SERVER?.trim()
+  const serverLine = envServer ? `${envServer} (PISWITCH_SERVER env)` : options.config.server
   const state =
     piSwitchStatusText(options.connection, options.remoteClients) ??
     (resolveToken(options.config, env) ? "pi-switch: closed" : "pi-switch: no token")
@@ -101,7 +103,7 @@ export function formatPiSwitchStatus(options: {
   return [
     `${state}`,
     `machine: ${options.config.machine.name} (${options.config.machine.id})`,
-    `server:  ${options.config.server}`,
+    `server:  ${serverLine}`,
     `token:   ${tokenSource}`,
     `config:  ${options.configPath}`,
   ].join("\n")
@@ -164,7 +166,9 @@ export async function runPiSwitchCommand(args: string, target: PiSwitchCommandTa
     if (parsed.kind === "server") {
       const updated = await target.write({ server: parsed.server })
       await target.reconnect()
-      target.notify(`server is now ${updated.server}; reconnecting (${configPath})`, "info")
+      const envServer = (target.env ?? process.env).PISWITCH_SERVER?.trim()
+      const suffix = envServer ? " (note: PISWITCH_SERVER env currently overrides file server)" : ""
+      target.notify(`server is now ${updated.server}; reconnecting (${configPath})${suffix}`, "info")
       return
     }
 
@@ -185,8 +189,10 @@ export async function runPiSwitchCommand(args: string, target: PiSwitchCommandTa
       ...(parsed.machineName !== undefined ? { machineName: parsed.machineName } : {}),
     })
     await target.reconnect()
+    const envServer = (target.env ?? process.env).PISWITCH_SERVER?.trim()
+    const suffix = envServer ? " (note: PISWITCH_SERVER env currently overrides file server)" : ""
     target.notify(
-      `configured ${updated.machine.name} -> ${updated.server} (${configPath}); connecting`,
+      `configured ${updated.machine.name} -> ${updated.server} (${configPath}); connecting${suffix}`,
       "info",
     )
   } catch (error) {
