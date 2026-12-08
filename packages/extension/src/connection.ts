@@ -13,6 +13,7 @@ import {
   type Machine,
   type SessionEvent,
 } from "@piswitch/protocol"
+import type { PiSwitchConnectionStatus } from "./presence"
 
 export const HEARTBEAT_INTERVAL_MS = 10_000
 
@@ -49,6 +50,7 @@ export interface ExtensionConnectionOptions {
   onPlugin?: (frame: Envelope) => void
   /** How many browsers the server counts on this instance, on every change. */
   onPresence?: (remoteClients: number) => void
+  onStatus?: (status: PiSwitchConnectionStatus) => void
   onLog?: (message: string) => void
   /**
    * A request the server relayed onto this socket (`history.page`,
@@ -108,6 +110,7 @@ export class ExtensionConnection {
 
   start(): void {
     if (this.#socket || this.#closed) return
+    this.#setStatus({ phase: "connecting" })
     this.#connect()
   }
 
@@ -123,6 +126,7 @@ export class ExtensionConnection {
       this.#log(
         `could not dial ${this.#options.server}: ${error instanceof Error ? error.message : String(error)}`,
       )
+      this.#setStatus({ phase: "reconnecting", reason: "dial error" })
       this.#scheduleReconnect()
       return
     }
@@ -148,6 +152,7 @@ export class ExtensionConnection {
         socket.send(encodeFrame(heartbeat))
       }, interval)
 
+      this.#setStatus({ phase: "connected" })
       this.#options.onOpen?.()
     }
 
@@ -160,7 +165,9 @@ export class ExtensionConnection {
         return
       }
       if (read.frame.type === "hello" && read.frame.ok === false) {
-        this.#log(`server refused ${this.#options.hello.instanceId}: ${String(read.frame.code)}`)
+        const code = String(read.frame.code)
+        this.#log(`server refused ${this.#options.hello.instanceId}: ${code}`)
+        this.#setStatus({ phase: "error", reason: code })
         return
       }
       if (read.frame.type === "presence.updated" && typeof read.frame.remoteClients === "number") {
@@ -190,6 +197,7 @@ export class ExtensionConnection {
 
     socket.onerror = () => {
       this.#log(`connection error to ${this.#options.server}`)
+      if (!this.#closed) this.#setStatus({ phase: "reconnecting", reason: "connection error" })
     }
 
     socket.onclose = (event) => {
@@ -200,16 +208,24 @@ export class ExtensionConnection {
       this.#options.onPresence?.(0)
       this.#stopHeartbeat()
       this.#stopFlush()
-      if (this.#closed) return
+      if (this.#closed) {
+        this.#setStatus({ phase: "closed" })
+        return
+      }
 
+      const detail = event.reason ? `${event.code} ${event.reason}` : String(event.code)
       if (isFatalClose(event.code)) {
         this.#closed = true
-        this.#log(`server closed the connection for good (${event.code} ${event.reason})`)
+        this.#log(`server closed the connection for good (${detail})`)
+        this.#setStatus({ phase: "error", reason: detail })
         return
       }
       if (event.code !== 1000) {
-        this.#log(`connection closed (${event.code} ${event.reason}); dialling again`)
+        this.#log(`connection closed (${detail}); dialling again`)
       }
+      this.#setStatus(
+        event.code === 1000 ? { phase: "reconnecting" } : { phase: "reconnecting", reason: detail },
+      )
       this.#scheduleReconnect()
     }
   }
@@ -273,6 +289,7 @@ export class ExtensionConnection {
   close(reason = "session_shutdown"): void {
     this.#closed = true
     this.#options.onPresence?.(0)
+    this.#setStatus({ phase: "closed" })
     this.#stopHeartbeat()
     this.#stopFlush()
     if (this.#reconnect) clearTimeout(this.#reconnect)
@@ -335,6 +352,10 @@ export class ExtensionConnection {
   #stopHeartbeat(): void {
     if (this.#heartbeat) clearInterval(this.#heartbeat)
     this.#heartbeat = undefined
+  }
+
+  #setStatus(status: PiSwitchConnectionStatus): void {
+    this.#options.onStatus?.(status)
   }
 
   #log(message: string): void {

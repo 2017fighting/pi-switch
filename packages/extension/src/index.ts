@@ -13,10 +13,12 @@ import { cwdDescriptor, defaultInstanceName } from "./identity"
 import { InteractionBridge } from "./interaction"
 import { LifecycleBridge, projectSessionTree, type SessionTreeNode } from "./lifecycle"
 import { MACHINE_COMMAND, createMachineFollower, runMachineCommand } from "./machine"
-import { showPresence, type StatusSink } from "./presence"
+import { showPiSwitchStatus, type PiSwitchConnectionStatus, type StatusSink } from "./presence"
 import { SessionBridge } from "./session-bridge"
 
-function note(message: string): void {
+function note(message: string, ctx?: ExtensionContext): void {
+  // Never write raw stderr over pi's TUI: interactive status belongs in setStatus().
+  if (ctx?.mode === "tui" || ctx?.hasUI) return
   console.error(`[pi-switch] ${message}`)
 }
 
@@ -81,8 +83,14 @@ export default function piSwitch(pi: ExtensionAPI) {
   let completion: CompletionBridge | undefined
   /** The live context of the bound session: where `history.page` reads from. */
   let sessionContext: ExtensionContext | undefined
-  /** The terminal footer the presence line is drawn in, while a session is bound. */
+  /** The terminal footer the status line is drawn in, while a session is bound. */
   let presenceUi: StatusSink | undefined
+  let connectionStatus: PiSwitchConnectionStatus = { phase: "closed" }
+  let remoteClients = 0
+
+  const refreshStatus = () => {
+    if (presenceUi) showPiSwitchStatus(presenceUi, connectionStatus, remoteClients)
+  }
 
   // Registered once per load, because pi hands session control to a command
   // handler only: the browser's lifecycle actions are parked in the relay and
@@ -110,7 +118,9 @@ export default function piSwitch(pi: ExtensionAPI) {
   const closeConnection = (reason: string) => {
     // The binding is over: nothing is watching it any more, whatever the socket
     // still says on its way out.
-    if (presenceUi) showPresence(presenceUi, 0)
+    remoteClients = 0
+    connectionStatus = { phase: "closed" }
+    refreshStatus()
     presenceUi = undefined
     interactions?.handleSessionShutdown()
     connection?.close(reason)
@@ -169,13 +179,15 @@ export default function piSwitch(pi: ExtensionAPI) {
     try {
       config = await loadOrCreateConfig()
     } catch (error) {
-      note(`could not read ${configFile()}: ${error instanceof Error ? error.message : String(error)}`)
+      showPiSwitchStatus(ctx.ui, { phase: "error", reason: "config error" }, 0)
+      note(`could not read ${configFile()}: ${error instanceof Error ? error.message : String(error)}`, ctx)
       return
     }
 
     const token = resolveToken(config)
     if (!token) {
-      note(`no token: set PISWITCH_TOKEN or "token" in ${configFile()}`)
+      showPiSwitchStatus(ctx.ui, { phase: "error", reason: "no token" }, 0)
+      note(`no token: set PISWITCH_TOKEN or "token" in ${configFile()}`, ctx)
       return
     }
 
@@ -189,6 +201,11 @@ export default function piSwitch(pi: ExtensionAPI) {
       read: () => readMachine(),
       announce: (announced) => connection?.renameMachine(announced),
     })
+
+    presenceUi = ctx.ui
+    connectionStatus = { phase: "connecting" }
+    remoteClients = 0
+    refreshStatus()
 
     const established = new ExtensionConnection({
       server: config.server,
@@ -206,7 +223,11 @@ export default function piSwitch(pi: ExtensionAPI) {
         void config?.handleFrame(frame)
         info?.handleFrame(frame)
       },
-      onLog: note,
+      onLog: (message) => note(message, ctx),
+      onStatus: (status) => {
+        connectionStatus = status
+        refreshStatus()
+      },
       onPlugin: (frame: Envelope) => {
         interactions?.handleAnswer(frame)
       },
@@ -219,8 +240,9 @@ export default function piSwitch(pi: ExtensionAPI) {
         void follower.refresh()
       },
       onPresence: (count) => {
+        remoteClients = count
         interactions?.handlePresence(count)
-        if (presenceUi) showPresence(presenceUi, count)
+        refreshStatus()
       },
       onRequest: (frame: Envelope) => {
         if (frame.type === "plugin.listPending") {
@@ -234,12 +256,13 @@ export default function piSwitch(pi: ExtensionAPI) {
     try {
       established.start()
     } catch (error) {
-      note(`could not connect to ${config.server}: ${error instanceof Error ? error.message : String(error)}`)
+      connectionStatus = { phase: "error", reason: "dial error" }
+      refreshStatus()
+      note(`could not connect to ${config.server}: ${error instanceof Error ? error.message : String(error)}`, ctx)
       return
     }
 
     connection = established
-    presenceUi = ctx.ui
     bridge = new SessionBridge({ send: (event) => established.sendEvent(event) })
     const session = ctx.sessionManager
     commands = new CommandBridge({

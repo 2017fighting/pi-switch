@@ -258,63 +258,69 @@ describe("extension connection", () => {
     interface Accepted {
       close(code?: number, reason?: string): void
     }
-    const hellos: Envelope[] = []
-    const heartbeats: number[] = []
-    const accepted: Accepted[] = []
+      const hellos: Envelope[] = []
+      const heartbeats: number[] = []
+      const accepted: Accepted[] = []
+      const statuses: Array<{ phase: string; reason?: string }> = []
 
-    // A server stand-in, so the test can cut the socket the way a network does.
-    const double = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch(request, bunServer) {
-        if (bunServer.upgrade(request, { data: {} })) return
-        return new Response("Expected WebSocket", { status: 426 })
-      },
-      websocket: {
-        open(socket) {
-          accepted.push(socket)
+      // A server stand-in, so the test can cut the socket the way a network does.
+      const double = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request, bunServer) {
+          if (bunServer.upgrade(request, { data: {} })) return
+          return new Response("Expected WebSocket", { status: 426 })
         },
-        message(_socket, message) {
-          const frame = JSON.parse(String(message)) as Envelope
-          if (frame.type === "hello") hellos.push(frame)
-          if (frame.type === "heartbeat") heartbeats.push(Date.now())
-        },
-        close() {},
-      },
-    })
-
-    try {
-      connection = new ExtensionConnection({
-        server: `ws://127.0.0.1:${double.port}`,
-        token: TOKEN,
-        reconnectMs: 20,
-        heartbeatMs: 20,
-        hello: {
-          instanceId: "reconnect-instance",
-          machine: { id: "machine-1", name: "workstation" },
-          cwd: { path: "/home/dev/project", label: "~/project" },
-          name: "reconnect",
+        websocket: {
+          open(socket) {
+            accepted.push(socket)
+          },
+          message(_socket, message) {
+            const frame = JSON.parse(String(message)) as Envelope
+            if (frame.type === "hello") hellos.push(frame)
+            if (frame.type === "heartbeat") heartbeats.push(Date.now())
+          },
+          close() {},
         },
       })
-      connection.start()
-      await waitUntil(() => hellos.length === 1, "the first hello")
-      expect(hellos[0]).toMatchObject({ role: "extension", instanceId: "reconnect-instance" })
 
-      // The server goes away without a goodbye; the extension must not vanish.
-      accepted[0].close(1001, "going_away")
+      try {
+        connection = new ExtensionConnection({
+          server: `ws://127.0.0.1:${double.port}`,
+          token: TOKEN,
+          reconnectMs: 20,
+          heartbeatMs: 20,
+          hello: {
+            instanceId: "reconnect-instance",
+            machine: { id: "machine-1", name: "workstation" },
+            cwd: { path: "/home/dev/project", label: "~/project" },
+            name: "reconnect",
+          },
+          onStatus: (status) => statuses.push(status),
+        })
+        connection.start()
+        await waitUntil(() => hellos.length === 1, "the first hello")
+        expect(hellos[0]).toMatchObject({ role: "extension", instanceId: "reconnect-instance" })
+        expect(statuses.slice(0, 2)).toEqual([{ phase: "connecting" }, { phase: "connected" }])
 
-      await waitUntil(() => hellos.length === 2, "the reconnected hello")
-      expect(hellos[1]).toMatchObject({ role: "extension", instanceId: "reconnect-instance" })
+        // The server goes away without a goodbye; the extension must not vanish.
+        accepted[0].close(1001, "going_away")
 
-      const before = heartbeats.length
-      await waitUntil(() => heartbeats.length > before, "a heartbeat on the new socket")
+        await waitUntil(() => hellos.length === 2, "the reconnected hello")
+        expect(hellos[1]).toMatchObject({ role: "extension", instanceId: "reconnect-instance" })
+        expect(statuses.some((s) => s.phase === "reconnecting" && s.reason === "1001 going_away")).toBe(true)
+        expect(statuses.at(-1)).toEqual({ phase: "connected" })
 
-      connection.close("test_done")
-      await Bun.sleep(60)
-      expect(hellos).toHaveLength(2)
-    } finally {
-      await double.stop(true)
-    }
+        const before = heartbeats.length
+        await waitUntil(() => heartbeats.length > before, "a heartbeat on the new socket")
+
+        connection.close("test_done")
+        expect(statuses.at(-1)).toEqual({ phase: "closed" })
+        await Bun.sleep(60)
+        expect(hellos).toHaveLength(2)
+      } finally {
+        await double.stop(true)
+      }
   })
 
   test("a server that refuses the protocol is never retried", async () => {

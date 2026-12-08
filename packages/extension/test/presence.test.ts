@@ -4,7 +4,7 @@ import { startServer } from "@piswitch/server"
 import { openPeer } from "../../server/test/helpers"
 import { ExtensionConnection } from "../src/connection"
 import { InteractionBridge } from "../src/interaction"
-import { PRESENCE_STATUS_KEY, presenceStatusText, showPresence } from "../src/presence"
+import { PRESENCE_STATUS_KEY, piSwitchStatusText, presenceStatusText, showPiSwitchStatus, showPresence } from "../src/presence"
 
 const TOKEN = "{{SECRET_b5n3y7w1}}"
 
@@ -69,6 +69,39 @@ describe("the terminal's presence line", () => {
 
     expect(calls).toEqual([
       { key: "pi-switch", text: "pi-switch: 2 web" },
+      { key: "pi-switch", text: undefined },
+    ])
+  })
+
+  test("connection phases render plain dim text on the status line and clear on closed", () => {
+    const calls: StatusCall[] = []
+    const ui = {
+      theme: {
+        fg(color: "dim", text: string) {
+          return `[${color}]${text}`
+        },
+      },
+      setStatus(key: string, text: string | undefined) {
+        calls.push({ key, text })
+      },
+    }
+
+    expect(piSwitchStatusText({ phase: "connecting" }, 0)).toBe("pi-switch: connecting")
+    expect(piSwitchStatusText({ phase: "connected" }, 0)).toBe("pi-switch: connected")
+    expect(piSwitchStatusText({ phase: "connected" }, 2)).toBe("pi-switch: 2 web")
+    expect(piSwitchStatusText({ phase: "reconnecting", reason: "1006" }, 0)).toBe("pi-switch: reconnecting (1006)")
+    expect(piSwitchStatusText({ phase: "error", reason: "4406 protocol_unsupported" }, 0)).toBe(
+      "pi-switch: 4406 protocol_unsupported",
+    )
+    expect(piSwitchStatusText({ phase: "closed" }, 3)).toBeUndefined()
+
+    showPiSwitchStatus(ui, { phase: "connected" }, 1)
+    showPiSwitchStatus(ui, { phase: "reconnecting", reason: "1006" }, 0)
+    showPiSwitchStatus(ui, { phase: "closed" }, 0)
+
+    expect(calls).toEqual([
+      { key: "pi-switch", text: "[dim]pi-switch: 1 web" },
+      { key: "pi-switch", text: "[dim]pi-switch: reconnecting (1006)" },
       { key: "pi-switch", text: undefined },
     ])
   })
