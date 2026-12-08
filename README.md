@@ -113,6 +113,25 @@ bun run build:release
 bun run build:release --archive dist/piswitch.tar.gz
 ```
 
+### Container image (GHCR)
+
+Multi-arch images (`linux/amd64`, `linux/arm64`, non-root distroless) are
+published to `ghcr.io/2017fighting/pi-switch`:
+
+```sh
+docker run --rm -p 127.0.0.1:7777:7777 \
+  -e PISWITCH_TOKEN=… \
+  -e PISWITCH_ALLOW_ORIGIN=https://piswitch.example.com \
+  ghcr.io/2017fighting/pi-switch:latest
+```
+
+The container defaults `PISWITCH_HOST=0.0.0.0` and `PISWITCH_PORT=7777` so it is
+reachable from Docker port mappings and Kubernetes Services, exposes `/healthz`
+on port `7777`, and holds nothing on disk (compatible with
+`readOnlyRootFilesystem: true`). Set `PISWITCH_ALLOW_ORIGIN` (comma-separated)
+when TLS terminates at a reverse proxy/Ingress so browser WebSocket `Origin`
+checks accept the external `https://` origin.
+
 ## Deployment notes
 
 Read this before putting PiSwitch behind a reverse proxy.

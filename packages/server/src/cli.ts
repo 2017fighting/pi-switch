@@ -60,6 +60,13 @@ function validateWebSocketUrl(raw: string): string {
   return raw
 }
 
+function parseLogLevel(source: string, value: string | undefined): StartCliOptions["logLevel"] {
+  if (value !== "silent" && value !== "info" && value !== "debug" && value !== "trace") {
+    throw new Error(`${source} must be silent, info, debug or trace`)
+  }
+  return value
+}
+
 export function serverHelpText(): string {
   return [
     "Usage:",
@@ -67,13 +74,13 @@ export function serverHelpText(): string {
     "  piswitch setup [options]         initialize ~/.pi/agent/pi-switch.json and print quickstart",
     "",
     "Server options:",
-    "  --host <host>                    bind address (default 127.0.0.1)",
-    "  --port <port>                    port (default 7777)",
-    "  --allow-origin <origin>          extra browser origin allowed to connect",
+    "  --host <host>                    bind address (default PISWITCH_HOST or 127.0.0.1)",
+    "  --port <port>                    port (default PISWITCH_PORT or 7777)",
+    "  --allow-origin <origin>          extra browser origin allowed to connect (also PISWITCH_ALLOW_ORIGIN, comma-separated)",
     "  --stale-after-ms <ms>            missed-heartbeat window before stale (default 30000)",
     "  --gone-after-ms <ms>             stale window before gone (default 300000)",
     "  --web-dist <dir>                 built web app directory",
-    "  --log-level <level>              silent, info, debug or trace",
+    "  --log-level <level>              silent, info, debug or trace (default PISWITCH_LOG_LEVEL or info)",
     "  -v, --version                    print version",
     "  -h, --help                       show this help",
     "",
@@ -96,12 +103,23 @@ export function setupHelpText(): string {
   ].join("\n")
 }
 
-export function parseStartArgs(argv: string[]): { help?: true; version?: true; options?: StartCliOptions } {
+export function parseStartArgs(
+  argv: string[],
+  env: Record<string, string | undefined> = {},
+): { help?: true; version?: true; options?: StartCliOptions } {
+  const envHost = env.PISWITCH_HOST?.trim()
+  const envPort = env.PISWITCH_PORT?.trim()
+  const envOrigins = (env.PISWITCH_ALLOW_ORIGIN ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+  const envLogLevel = env.PISWITCH_LOG_LEVEL?.trim()
+
   const options: StartCliOptions = {
-    hostname: "127.0.0.1",
-    port: 7777,
-    allowOrigins: [],
-    logLevel: "info",
+    hostname: envHost || "127.0.0.1",
+    port: envPort ? parseNumber("PISWITCH_PORT", envPort) : 7777,
+    allowOrigins: envOrigins,
+    logLevel: envLogLevel ? parseLogLevel("PISWITCH_LOG_LEVEL", envLogLevel) : "info",
   }
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -113,9 +131,11 @@ export function parseStartArgs(argv: string[]): { help?: true; version?: true; o
       case "--port":
         options.port = parseNumber("--port", argv[++index])
         break
-      case "--allow-origin":
-        options.allowOrigins.push(requireValue("--allow-origin", argv[++index]))
+      case "--allow-origin": {
+        const origin = requireValue("--allow-origin", argv[++index])
+        if (!options.allowOrigins.includes(origin)) options.allowOrigins.push(origin)
         break
+      }
       case "--stale-after-ms":
         options.staleAfterMs = parseNumber("--stale-after-ms", argv[++index])
         break
@@ -125,14 +145,9 @@ export function parseStartArgs(argv: string[]): { help?: true; version?: true; o
       case "--web-dist":
         options.webDistDir = requireValue("--web-dist", argv[++index])
         break
-      case "--log-level": {
-        const level = argv[++index]
-        if (level !== "silent" && level !== "info" && level !== "debug" && level !== "trace") {
-          throw new Error("--log-level must be silent, info, debug or trace")
-        }
-        options.logLevel = level
+      case "--log-level":
+        options.logLevel = parseLogLevel("--log-level", argv[++index])
         break
-      }
       case "--help":
       case "-h":
         return { help: true }
@@ -279,7 +294,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
 
   let parsed
   try {
-    parsed = parseStartArgs(argv)
+    parsed = parseStartArgs(argv, io.env)
   } catch (error) {
     io.stderr(error instanceof Error ? error.message : String(error))
     return 1

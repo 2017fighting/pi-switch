@@ -116,4 +116,34 @@ describe("server CLI & setup", () => {
     ])
     expect(stdout[0]).toContain("http://0.0.0.0:8888")
   })
+
+  test("reads PISWITCH_HOST, PISWITCH_PORT, PISWITCH_ALLOW_ORIGIN, and PISWITCH_LOG_LEVEL while letting flags override", async () => {
+    const { io, started } = captureIo({
+      PISWITCH_TOKEN: "tok-env",
+      PISWITCH_HOST: "0.0.0.0",
+      PISWITCH_PORT: "9000",
+      PISWITCH_ALLOW_ORIGIN: "https://a.example.com, https://b.example.com",
+      PISWITCH_LOG_LEVEL: "trace",
+    })
+    expect(await runCli(["--port", "9001", "--allow-origin", "https://c.example.com"], io)).toBe(0)
+    expect(started).toEqual([
+      {
+        token: "tok-env",
+        hostname: "0.0.0.0",
+        port: 9001,
+        allowOrigins: ["https://a.example.com", "https://b.example.com", "https://c.example.com"],
+        logLevel: "trace",
+      },
+    ])
+  })
+
+  test("rejects invalid PISWITCH_PORT or PISWITCH_LOG_LEVEL env values", async () => {
+    const badPort = captureIo({ PISWITCH_TOKEN: "tok", PISWITCH_PORT: "not-a-port" })
+    expect(await runCli([], badPort.io)).toBe(1)
+    expect(badPort.stderr.join("\n")).toContain("PISWITCH_PORT")
+
+    const badLevel = captureIo({ PISWITCH_TOKEN: "tok", PISWITCH_LOG_LEVEL: "verbose" })
+    expect(await runCli([], badLevel.io)).toBe(1)
+    expect(badLevel.stderr.join("\n")).toContain("PISWITCH_LOG_LEVEL")
+  })
 })
