@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { InteractionRequestRecord } from "@piswitch/protocol"
 import { renderToStaticMarkup } from "react-dom/server"
+import "../src/renderers"
 import { GenericInteractionCard, InteractionCards } from "../src/InteractionCard"
 import {
   applyClosed,
