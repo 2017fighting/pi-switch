@@ -9,11 +9,11 @@
     ]
   },
   "dependencies": {
-    "@piswitch/protocol": "workspace:*",
-    "@piswitch/sdk": "workspace:*"
+    "@piswitch/protocol": "*",
+    "@piswitch/sdk": "*"
   },
   "devDependencies": {
-    "@piswitch/server": "workspace:*"
+    "@piswitch/server": "*"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"

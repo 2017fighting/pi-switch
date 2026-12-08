@@ -10,12 +10,12 @@
       "version": "3.0.0",
       "dependencies": {
         "@juicesharp/rpiv-config": "^2.16.0",
-        "@piswitch/sdk": "workspace:*",
+        "@piswitch/sdk": "*",
       },
       "devDependencies": {
-        "@piswitch/extension": "workspace:*",
-        "@piswitch/protocol": "workspace:*",
-        "@piswitch/server": "workspace:*",
+        "@piswitch/extension": "*",
+        "@piswitch/protocol": "*",
+        "@piswitch/server": "*",
       },
       "peerDependencies": {
         "@earendil-works/pi-coding-agent": "*",
@@ -31,12 +31,12 @@
       "name": "@piswitch/ask-user-question-renderer",
       "version": "0.0.0",
       "dependencies": {
-        "@piswitch/ask-user-question": "workspace:*",
-        "@piswitch/protocol": "workspace:*",
-        "@piswitch/web": "workspace:*",
+        "@piswitch/ask-user-question": "*",
+        "@piswitch/protocol": "*",
+        "@piswitch/web": "*",
       },
       "devDependencies": {
-        "@piswitch/protocol": "workspace:*",
+        "@piswitch/protocol": "*",
         "react-dom": "^19.0.0",
       },
       "peerDependencies": {
@@ -47,11 +47,11 @@
       "name": "@piswitch/extension",
       "version": "0.0.0",
       "dependencies": {
-        "@piswitch/protocol": "workspace:*",
-        "@piswitch/sdk": "workspace:*",
+        "@piswitch/protocol": "*",
+        "@piswitch/sdk": "*",
       },
       "devDependencies": {
-        "@piswitch/server": "workspace:*",
+        "@piswitch/server": "*",
       },
       "peerDependencies": {
         "@earendil-works/pi-coding-agent": "*",
@@ -68,7 +68,7 @@
       "name": "@piswitch/sdk",
       "version": "0.0.0",
       "dependencies": {
-        "@piswitch/protocol": "workspace:*",
+        "@piswitch/protocol": "*",
       },
       "peerDependencies": {
         "@earendil-works/pi-coding-agent": "*",
@@ -79,9 +79,9 @@
     },
     "packages/server": {
       "name": "@piswitch/server",
-      "version": "0.0.0",
+      "version": "0.1.1",
       "dependencies": {
-        "@piswitch/protocol": "workspace:*",
+        "@piswitch/protocol": "*",
         "hono": "^4.0.0",
       },
     },
@@ -89,8 +89,8 @@
       "name": "@piswitch/web",
       "version": "0.0.0",
       "dependencies": {
-        "@piswitch/ask-user-question-renderer": "workspace:*",
-        "@piswitch/protocol": "workspace:*",
+        "@piswitch/ask-user-question-renderer": "*",
+        "@piswitch/protocol": "*",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
       },

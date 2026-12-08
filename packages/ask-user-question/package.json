@@ -35,12 +35,12 @@
   },
   "dependencies": {
     "@juicesharp/rpiv-config": "^2.16.0",
-    "@piswitch/sdk": "workspace:*"
+    "@piswitch/sdk": "*"
   },
   "devDependencies": {
-    "@piswitch/extension": "workspace:*",
-    "@piswitch/protocol": "workspace:*",
-    "@piswitch/server": "workspace:*"
+    "@piswitch/extension": "*",
+    "@piswitch/protocol": "*",
+    "@piswitch/server": "*"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",

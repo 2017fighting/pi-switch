@@ -7,10 +7,10 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@piswitch/protocol": "workspace:*",
+    "@piswitch/protocol": "*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "@piswitch/ask-user-question-renderer": "workspace:*"
+    "@piswitch/ask-user-question-renderer": "*"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.0.0",
