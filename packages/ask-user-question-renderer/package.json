@@ -7,15 +7,15 @@
     ".": "./src/index.tsx"
   },
   "dependencies": {
-    "@piswitch/ask-user-question": "workspace:*",
-    "@piswitch/protocol": "workspace:*",
-    "@piswitch/web": "workspace:*"
+    "@piswitch/ask-user-question": "*",
+    "@piswitch/protocol": "*",
+    "@piswitch/web": "*"
   },
   "peerDependencies": {
     "react": "^19.0.0"
   },
   "devDependencies": {
-    "@piswitch/protocol": "workspace:*",
+    "@piswitch/protocol": "*",
     "react-dom": "^19.0.0"
   }
 }

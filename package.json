@@ -1,11 +1,17 @@
 {
   "name": "pi-switch",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "workspaces": [
     "packages/*"
   ],
+  "pi": {
+    "extensions": [
+      "./packages/extension/src/index.ts",
+      "./packages/ask-user-question/index.ts"
+    ]
+  },
   "scripts": {
     "build": "bun run build:protocol && bun run build:web && bun run build:server && bun run build:extension",
     "build:protocol": "bun build packages/protocol/src/index.ts --target=bun --outdir=packages/protocol/dist",

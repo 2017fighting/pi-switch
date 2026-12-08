@@ -7,7 +7,7 @@
     ".": "./src/server.ts"
   },
   "dependencies": {
-    "@piswitch/protocol": "workspace:*",
+    "@piswitch/protocol": "*",
     "hono": "^4.0.0"
   }
 }

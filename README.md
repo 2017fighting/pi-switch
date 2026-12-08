@@ -54,6 +54,11 @@ Load the bundled extension directly with `pi -e`, or install the standalone
 bundle from a release archive:
 
 ```sh
+# From the repository — pi clones it, runs `npm install` for the few runtime
+# dependencies, and loads the TypeScript sources; no build step:
+pi install git:github.com/2017fighting/pi-switch@v0.1.2   # pin a release
+pi install git:github.com/2017fighting/pi-switch          # or follow main
+
 # From a release archive (or dist/release after `bun run build:release`):
 pi install ./extension
 pi install ./ask-user-question   # optional: answerable questionnaires in terminal & web
@@ -62,6 +67,16 @@ pi install ./ask-user-question   # optional: answerable questionnaires in termin
 bun run build
 pi -e ./packages/extension/dist/index.js
 ```
+
+The repository is one pi package and both extensions come with it: its root
+`package.json` lists `packages/extension/src/index.ts` and
+`packages/ask-user-question/index.ts` under `pi.extensions`, so a git install
+adds the questionnaire too — there is no separate source for it.
+
+Workspace dependencies are written as `"*"`, not Bun's `"workspace:*"`: pi
+installs a git package with `npm install`, which rejects the `workspace:`
+protocol, and npm links the workspace packages from a plain range just as Bun
+does.
 
 On first run, the extension reads `~/.pi/agent/pi-switch.json` — relocated by
 `PI_CODING_AGENT_DIR`, the same variable pi uses — and creates it if missing:
