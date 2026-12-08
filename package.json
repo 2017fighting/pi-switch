@@ -1,5 +1,6 @@
 {
   "name": "pi-switch",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -12,6 +13,8 @@
     "build:server": "bun build packages/server/src/index.ts --target=bun --outdir=packages/server/dist",
     "build:extension": "bun build packages/extension/src/index.ts --target=bun --external @earendil-works/pi-coding-agent --outdir=packages/extension/dist",
     "build:binary": "bun run build && bun build packages/server/src/index.ts --target=bun --compile --asset packages/web/dist --outfile packages/server/dist/piswitch",
+    "build:release": "bun run tools/release.ts",
+    "setup": "bun run packages/server/src/index.ts setup",
     "test": "bun test",
     "start": "bun run packages/server/src/index.ts"
   }

@@ -24,23 +24,47 @@ grace period, terminal, web client, origin, plugin, interaction, renderer, SDK).
 
 ## Running it
 
-```sh
-bun run build && bun run start
-```
+### Quickstart & first-run setup
 
-`PISWITCH_TOKEN` must be set: it is the bearer token the extension presents on
-`/ext`, and the server refuses to start without it.
+Initialize `~/.pi/agent/pi-switch.json` and generate a shared token in one step:
 
 ```sh
-PISWITCH_TOKEN="$(openssl rand -hex 32)" bun run start --host 127.0.0.1 --port 7777
+bun run setup
+# or with the compiled binary:
+./piswitch setup --server ws://127.0.0.1:7777 --machine laptop
 ```
 
+`setup` mints the machine id once, generates a 32-byte hex token if none is
+present yet, writes `~/.pi/agent/pi-switch.json` (mode `0600`), and prints the
+server command to run:
+
+```sh
+bun run build && PISWITCH_TOKEN=… bun run start --host 127.0.0.1 --port 7777
+```
+
+`PISWITCH_TOKEN` must be set on the server: it is the bearer token the
+extension presents on `/ext`, and the server refuses to start without it.
 The server binds loopback and refuses nothing else: `--host`, `--port`,
 `--allow-origin`, `--web-dist`, `--stale-after-ms`, `--gone-after-ms` and
 `--log-level` are the knobs (`bun run start --help`).
 
-The extension side reads `~/.pi/agent/pi-switch.json` — relocated by
-`PI_CODING_AGENT_DIR`, the same variable pi uses — and creates it on first run:
+### Installing & configuring the extension
+
+Load the bundled extension directly with `pi -e`, or install the standalone
+bundle from a release archive:
+
+```sh
+# From a release archive (or dist/release after `bun run build:release`):
+pi install ./extension
+pi install ./ask-user-question   # optional: answerable questionnaires in terminal & web
+
+# Or directly from a checkout:
+bun run build
+pi -e ./packages/extension/dist/index.js
+```
+
+On first run, the extension reads `~/.pi/agent/pi-switch.json` — relocated by
+`PI_CODING_AGENT_DIR`, the same variable pi uses — and creates it if missing:
 
 ```json
 {
@@ -50,18 +74,25 @@ The extension side reads `~/.pi/agent/pi-switch.json` — relocated by
 }
 ```
 
+If no token is configured yet, pi shows a dim `pi-switch: no token` status
+line and a one-time onboarding notice. You can configure and connect live
+inside `pi` without restarting:
+
+- `/piswitch` or `/piswitch status` — show connection state, machine id, server, and config path
+- `/piswitch setup <ws-url> <token> [machine-name]` — save settings and connect immediately
+- `/piswitch server <ws-url>` / `/piswitch token <token>` — update either field and reconnect
+- `/piswitch machine <name>` (or `/piswitch-machine <name>`) — rename the machine in `pi-switch.json`; every other pi on the machine picks up the change on its next heartbeat
+
 The token comes from `PISWITCH_TOKEN` when that is set and from the file's
 `token` otherwise, so one machine can point at one server without exporting a
-variable in every shell. The machine id is minted once; every pi instance on that
-machine reads the same file, which is also how a machine rename reaches them:
-`pi /piswitch-machine <name>` rewrites it, and each pi announces the new name on
-its next heartbeat, no restart needed.
+variable in every shell.
 
-### A single binary
+### A single binary & release bundle
 
-`bun run build` emits the web build under `packages/web/dist` and bundles the
-server; the server reads the SPA from disk in development. For deployment,
-`bun run build:binary` compiles one executable with the web build embedded:
+`bun run build` emits the web build under `packages/web/dist` and bundles all
+workspace packages; the server reads the SPA from disk in development. For
+deployment, `bun run build:binary` compiles one executable with the web build
+embedded:
 
 ```sh
 bun run build:binary
@@ -71,6 +102,16 @@ PISWITCH_TOKEN=… ./packages/server/dist/piswitch --host 127.0.0.1 --port 7777
 The compiled server serves its embedded assets when it has them and falls back
 to `--web-dist` on disk otherwise, so the same code serves both a binary and a
 dev checkout.
+
+To produce a complete distributable bundle (`piswitch` binary, standalone
+`extension/` and `ask-user-question/` pi packages with no workspace dependencies,
+`README.md`, and `SHA256SUMS`) under `dist/release/`:
+
+```sh
+bun run build:release
+# or as a tarball:
+bun run build:release --archive dist/piswitch.tar.gz
+```
 
 ## Deployment notes
 

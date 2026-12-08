@@ -2,7 +2,15 @@ import { describe, expect, test } from "bun:test"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { DEFAULT_SERVER, configFile, configDirectory, loadOrCreateConfig, resolveToken } from "../src/config"
+import {
+  DEFAULT_SERVER,
+  configDirectory,
+  configFile,
+  loadOrCreateConfig,
+  loadOrCreateConfigWithStatus,
+  resolveToken,
+  writeConnectionConfig,
+} from "../src/config"
 
 async function withConfigDir(run: (directory: string) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), "piswitch-config-"))
@@ -19,16 +27,46 @@ describe("pi-switch config", () => {
     expect(configFile("/tmp/agent")).toBe("/tmp/agent/pi-switch.json")
   })
 
-  test("creates the machine identity on first run", async () => {
+  test("creates the machine identity on first run and reports created only once", async () => {
     await withConfigDir(async (directory) => {
-      const config = await loadOrCreateConfig(directory)
-      expect(config.server).toBe(DEFAULT_SERVER)
-      expect(config.token).toBe("")
-      expect(config.machine.id.length).toBeGreaterThan(0)
-      expect(config.machine.name.length).toBeGreaterThan(0)
+      const first = await loadOrCreateConfigWithStatus(directory)
+      expect(first.created).toBe(true)
+      expect(first.config.server).toBe(DEFAULT_SERVER)
+      expect(first.config.token).toBe("")
+      expect(first.config.machine.id.length).toBeGreaterThan(0)
+      expect(first.config.machine.name.length).toBeGreaterThan(0)
 
       const written = JSON.parse(await readFile(configFile(directory), "utf8"))
-      expect(written.machine.id).toBe(config.machine.id)
+      expect(written.machine.id).toBe(first.config.machine.id)
+
+      const second = await loadOrCreateConfigWithStatus(directory)
+      expect(second.created).toBe(false)
+      expect(second.config).toEqual(first.config)
+    })
+  })
+
+  test("writeConnectionConfig updates server, token, and machine name without losing machine id", async () => {
+    await withConfigDir(async (directory) => {
+      const initial = await loadOrCreateConfig(directory)
+      const updated = await writeConnectionConfig(
+        { server: "wss://switch.example.test/ws", token: "secret-123", machineName: "macbook" },
+        directory,
+      )
+      expect(updated).toEqual({
+        machine: { id: initial.machine.id, name: "macbook" },
+        server: "wss://switch.example.test/ws",
+        token: "secret-123",
+      })
+      expect(await loadOrCreateConfig(directory)).toEqual(updated)
+    })
+  })
+
+  test("writeConnectionConfig rejects non-websocket URLs and blank tokens", async () => {
+    await withConfigDir(async (directory) => {
+      await expect(writeConnectionConfig({ server: "https://example.test" }, directory)).rejects.toThrow(
+        "ws:// or wss://",
+      )
+      await expect(writeConnectionConfig({ token: "   " }, directory)).rejects.toThrow("token cannot be blank")
     })
   })
 

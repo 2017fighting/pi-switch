@@ -51,16 +51,43 @@ function normalizeConfig(value: unknown): PiSwitchConfig {
   }
 }
 
+export interface ConfigLoadResult {
+  config: PiSwitchConfig
+  created: boolean
+}
+
+export interface ConnectionConfigPatch {
+  server?: string
+  token?: string
+  machineName?: string
+}
+
+/** Validate a WebSocket server URL (`ws://` or `wss://`). */
+export function validateServerUrl(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) throw new Error("server URL cannot be blank")
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error(`invalid server URL: ${trimmed}`)
+  }
+  if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
+    throw new Error(`server URL must start with ws:// or wss:// (got ${parsed.protocol})`)
+  }
+  return trimmed
+}
+
 /**
- * Read the machine identity or create it on first run. The extension owns the
- * file; the server never reads it.
+ * Read the machine identity or create it on first run, reporting whether the
+ * file was just created so first-run onboarding can explain itself once.
  */
-export async function loadOrCreateConfig(directory = configDirectory()): Promise<PiSwitchConfig> {
+export async function loadOrCreateConfigWithStatus(directory = configDirectory()): Promise<ConfigLoadResult> {
   const path = configFile(directory)
 
   try {
     const text = await readFile(path, "utf8")
-    return normalizeConfig(JSON.parse(text))
+    return { config: normalizeConfig(JSON.parse(text)), created: false }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
   }
@@ -72,6 +99,15 @@ export async function loadOrCreateConfig(directory = configDirectory()): Promise
   }
   await mkdir(directory, { recursive: true, mode: 0o700 })
   await writeFile(path, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 })
+  return { config, created: true }
+}
+
+/**
+ * Read the machine identity or create it on first run. The extension owns the
+ * file; the server never reads it.
+ */
+export async function loadOrCreateConfig(directory = configDirectory()): Promise<PiSwitchConfig> {
+  const { config } = await loadOrCreateConfigWithStatus(directory)
   return config
 }
 
@@ -98,6 +134,45 @@ export async function readMachine(directory = configDirectory()): Promise<Machin
 }
 
 /**
+ * Rewrite one or more connection/machine fields in `pi-switch.json`, keeping
+ * `machine.id` and any unrelated fields intact.
+ */
+export async function writeConnectionConfig(
+  patch: ConnectionConfigPatch,
+  directory = configDirectory(),
+): Promise<PiSwitchConfig> {
+  const nextServer = patch.server !== undefined ? validateServerUrl(patch.server) : undefined
+  const nextToken = patch.token !== undefined ? patch.token.trim() : undefined
+  if (nextToken !== undefined && !nextToken) throw new Error("token cannot be blank")
+  const nextMachineName = patch.machineName !== undefined ? patch.machineName.trim() : undefined
+  if (nextMachineName !== undefined && !nextMachineName) throw new Error("a machine name cannot be blank")
+
+  // Load first, so a first run creates the file this writes to.
+  const current = await loadOrCreateConfig(directory)
+  const path = configFile(directory)
+  const raw = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>
+
+  const machine =
+    nextMachineName !== undefined
+      ? { ...(raw.machine as Record<string, unknown>), name: nextMachineName }
+      : (raw.machine as Record<string, unknown>)
+
+  const updatedRaw = {
+    ...raw,
+    machine,
+    ...(nextServer !== undefined ? { server: nextServer } : {}),
+    ...(nextToken !== undefined ? { token: nextToken } : {}),
+  }
+
+  await writeFile(path, `${JSON.stringify(updatedRaw, null, 2)}\n`, { mode: 0o600 })
+  return {
+    machine: { ...current.machine, ...(nextMachineName !== undefined ? { name: nextMachineName } : {}) },
+    server: nextServer ?? current.server,
+    token: nextToken ?? current.token,
+  }
+}
+
+/**
  * Rewrite `machine.name`, keeping everything else in the file as it was. This is
  * the one write the extension does after first run, and it is why the machine
  * name is shared: every pi on this machine reads the same file.
@@ -106,15 +181,6 @@ export async function readMachine(directory = configDirectory()): Promise<Machin
  * instead of waiting for the next heartbeat.
  */
 export async function writeMachineName(name: string, directory = configDirectory()): Promise<Machine> {
-  const trimmed = name.trim()
-  if (!trimmed) throw new Error("a machine name cannot be blank")
-
-  // Load first, so a first run creates the file this writes to.
-  const config = await loadOrCreateConfig(directory)
-  const path = configFile(directory)
-  const raw = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>
-  const machine = { ...(raw.machine as Record<string, unknown>), name: trimmed }
-
-  await writeFile(path, `${JSON.stringify({ ...raw, machine }, null, 2)}\n`, { mode: 0o600 })
-  return { ...config.machine, name: trimmed }
+  const updated = await writeConnectionConfig({ machineName: name }, directory)
+  return updated.machine
 }

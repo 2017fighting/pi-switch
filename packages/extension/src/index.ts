@@ -7,7 +7,15 @@ import { ConfigBridge } from "./config-commands"
 import { InfoBridge } from "./info"
 import { CompletionBridge, supportedThinkingLevels } from "./completion"
 import { ExtensionConnection } from "./connection"
-import { configFile, loadOrCreateConfig, readMachine, resolveToken, writeMachineName } from "./config"
+import {
+  configFile,
+  loadOrCreateConfig,
+  loadOrCreateConfigWithStatus,
+  readMachine,
+  resolveToken,
+  writeConnectionConfig,
+  writeMachineName,
+} from "./config"
 import { HistoryBridge, committedEntryId, headEvent } from "./history"
 import { cwdDescriptor, defaultInstanceName } from "./identity"
 import { InteractionBridge } from "./interaction"
@@ -15,6 +23,7 @@ import { LifecycleBridge, projectSessionTree, type SessionTreeNode } from "./lif
 import { MACHINE_COMMAND, createMachineFollower, runMachineCommand } from "./machine"
 import { showPiSwitchStatus, type PiSwitchConnectionStatus, type StatusSink } from "./presence"
 import { SessionBridge } from "./session-bridge"
+import { PISWITCH_COMMAND, firstRunGuidance, runPiSwitchCommand } from "./setup"
 
 function note(message: string, ctx?: ExtensionContext): void {
   // Never write raw stderr over pi's TUI: interactive status belongs in setStatus().
@@ -87,6 +96,7 @@ export default function piSwitch(pi: ExtensionAPI) {
   let presenceUi: StatusSink | undefined
   let connectionStatus: PiSwitchConnectionStatus = { phase: "closed" }
   let remoteClients = 0
+  let onboardingNotified = false
 
   const refreshStatus = () => {
     if (presenceUi) showPiSwitchStatus(presenceUi, connectionStatus, remoteClients)
@@ -112,6 +122,21 @@ export default function piSwitch(pi: ExtensionAPI) {
       runMachineCommand(args, {
         write: (name) => writeMachineName(name),
         notify: (message) => ctx.ui.notify(message, "info"),
+      }),
+  })
+
+  pi.registerCommand(PISWITCH_COMMAND, {
+    description: "PiSwitch: show status or configure server, token, and machine",
+    handler: (args, ctx) =>
+      runPiSwitchCommand(args, {
+        status: () => ({ connection: connectionStatus, remoteClients }),
+        read: () => loadOrCreateConfig(),
+        write: (patch) => writeConnectionConfig(patch),
+        reconnect: async () => {
+          sessionContext = ctx
+          await connectSession(ctx, false)
+        },
+        notify: (message, level = "info") => ctx.ui.notify(message, level),
       }),
   })
 
@@ -171,22 +196,38 @@ export default function piSwitch(pi: ExtensionAPI) {
     setTimeout(attempt, 0)
   }
 
-  pi.on("session_start", async (_event, ctx) => {
+  async function connectSession(ctx: ExtensionContext, notifyOnboarding: boolean): Promise<void> {
     closeConnection("session_replaced")
     sessionContext = ctx
 
-    let config
+    let loaded
     try {
-      config = await loadOrCreateConfig()
+      loaded = await loadOrCreateConfigWithStatus()
     } catch (error) {
-      showPiSwitchStatus(ctx.ui, { phase: "error", reason: "config error" }, 0)
+      connectionStatus = { phase: "error", reason: "config error" }
+      showPiSwitchStatus(ctx.ui, connectionStatus, 0)
       note(`could not read ${configFile()}: ${error instanceof Error ? error.message : String(error)}`, ctx)
       return
     }
 
-    const token = resolveToken(config)
+    const { config: loadedConfig, created } = loaded
+    const token = resolveToken(loadedConfig)
+    if (notifyOnboarding && !onboardingNotified && ctx.hasUI) {
+      const guidance = firstRunGuidance({
+        created,
+        hasToken: Boolean(token),
+        machineName: loadedConfig.machine.name,
+        configPath: configFile(),
+      })
+      if (guidance) {
+        onboardingNotified = true
+        ctx.ui.notify(guidance, "info")
+      }
+    }
+
     if (!token) {
-      showPiSwitchStatus(ctx.ui, { phase: "error", reason: "no token" }, 0)
+      connectionStatus = { phase: "error", reason: "no token" }
+      showPiSwitchStatus(ctx.ui, connectionStatus, 0)
       note(`no token: set PISWITCH_TOKEN or "token" in ${configFile()}`, ctx)
       return
     }
@@ -197,7 +238,7 @@ export default function piSwitch(pi: ExtensionAPI) {
     // The machine name is read again on every heartbeat, so a rename written by
     // another pi on this machine reaches this one — and its server — within one beat.
     const follower = createMachineFollower({
-      initial: config.machine,
+      initial: loadedConfig.machine,
       read: () => readMachine(),
       announce: (announced) => connection?.renameMachine(announced),
     })
@@ -208,11 +249,11 @@ export default function piSwitch(pi: ExtensionAPI) {
     refreshStatus()
 
     const established = new ExtensionConnection({
-      server: config.server,
+      server: loadedConfig.server,
       token,
       hello: {
         instanceId,
-        machine: config.machine,
+        machine: loadedConfig.machine,
         cwd: cwdDescriptor(ctx.cwd),
         name,
         model: modelRef(ctx),
@@ -258,7 +299,7 @@ export default function piSwitch(pi: ExtensionAPI) {
     } catch (error) {
       connectionStatus = { phase: "error", reason: "dial error" }
       refreshStatus()
-      note(`could not connect to ${config.server}: ${error instanceof Error ? error.message : String(error)}`, ctx)
+      note(`could not connect to ${loadedConfig.server}: ${error instanceof Error ? error.message : String(error)}`, ctx)
       return
     }
 
@@ -372,6 +413,10 @@ export default function piSwitch(pi: ExtensionAPI) {
       },
       send: (frame) => established.sendFrame(frame),
     })
+  }
+
+  pi.on("session_start", async (_event, ctx) => {
+    await connectSession(ctx, true)
   })
 
   pi.on("session_info_changed", (event, ctx) => {

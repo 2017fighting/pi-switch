@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import piSwitch from "../src/index"
 import { LIFECYCLE_COMMAND } from "../src/command-context"
 import { MACHINE_COMMAND } from "../src/machine"
+import { PISWITCH_COMMAND } from "../src/setup"
 
 interface FakePi {
   subscribed: string[]
@@ -80,8 +81,13 @@ describe("the lifecycle command pi has to hand session control through", () => {
   })
 
   test("no other terminal command is registered for the browser's commands", () => {
-    // The seven lifecycle actions are wire commands, never prompt text.
-    expect(fakePi().commands.map((command) => command.name)).toEqual([LIFECYCLE_COMMAND, MACHINE_COMMAND])
+    // The seven lifecycle actions are wire commands, never prompt text; only
+    // the relay command and local machine/setup commands are registered.
+    expect(fakePi().commands.map((command) => command.name)).toEqual([
+      LIFECYCLE_COMMAND,
+      MACHINE_COMMAND,
+      PISWITCH_COMMAND,
+    ])
   })
 
   test("the machine's own rename is the one terminal command that is not a wire command", () => {
@@ -89,5 +95,12 @@ describe("the lifecycle command pi has to hand session control through", () => {
     expect(machine).toHaveLength(1)
     expect(machine[0].description).toContain("machine")
     expect(typeof machine[0].handler).toBe("function")
+  })
+
+  test("the setup and status command is registered once with a clear description", () => {
+    const setup = fakePi().commands.filter((command) => command.name === PISWITCH_COMMAND)
+    expect(setup).toHaveLength(1)
+    expect(setup[0].description).toContain("PiSwitch")
+    expect(typeof setup[0].handler).toBe("function")
   })
 })
