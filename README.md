@@ -127,6 +127,39 @@ it on `/ext`, and the extension keeps its copy in `~/.pi/agent/pi-switch.json`
 2. If the token is already in `~/.pi/agent/pi-switch.json`, start the server
    with `PISWITCH_TOKEN` set to that file's `token` value.
 
+### An instance never appears in the tree
+
+The terminal is open, but the web client's tree shows no instance for it.
+
+An instance comes into being when the extension binds, and it enters the tree
+when the server accepts the binding the extension announces and lets the web
+client's own hop through. Three things break that chain:
+
+- the extension is not bound, so nothing was announced;
+- the extension's token differs from the server's `PISWITCH_TOKEN`, so the
+  server turns the announcement away;
+- the web client's origin is not allowed, so its hop is refused and the tree
+  never arrives.
+
+Check these in order:
+
+1. Check the extension's binding and token. In the terminal, `/piswitch status`
+   shows the extension's state, the machine id, the server and where it came
+   from, and the config path: an extension that is not bound announces no
+   instance, and a missing token leaves the dim `pi-switch: no token` status
+   line. Then compare the `token` in `~/.pi/agent/pi-switch.json` against the
+   `PISWITCH_TOKEN` the server was started with; they must be the same value,
+   and a `PISWITCH_TOKEN` exported in the terminal's shell wins over the file's.
+   `/piswitch setup <ws-url> <token> [machine-name]` saves both and connects
+   immediately, so the instance appears without a restart.
+2. If the web client is opened at a proxied or otherwise non-default URL, check
+   that the server was started with `--allow-origin` set to that origin (or
+   `PISWITCH_ALLOW_ORIGIN`): the server refuses the web client's hop from any
+   origin other than its own.
+3. If both are right, start the server with `--log-level debug` and read its
+   output while the terminal and the web client try again: every hop it accepts
+   and every one it turns away is logged there.
+
 ### A single binary & release bundle
 
 `bun run build` emits the web build under `packages/web/dist` and bundles all
