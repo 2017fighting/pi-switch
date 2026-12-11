@@ -105,6 +105,28 @@ in every shell. An env value wins over the file, is validated, and
 `/piswitch status` names it when it is in effect; the file still holds the
 fallback every other shell uses.
 
+## Troubleshooting
+
+Each entry starts with what you see, then what it means in PiSwitch's terms,
+then the checks to run in order.
+
+### The server refuses to start
+
+The server exits instead of starting, and prints `PISWITCH_TOKEN must be set to
+the shared token the extension presents.`
+
+The server checks every extension against `PISWITCH_TOKEN`, and it has no token
+to check against, so it refuses to start rather than open the extension hop
+unauthenticated. The token is the server's whole secret: the extension presents
+it on `/ext`, and the extension keeps its copy in `~/.pi/agent/pi-switch.json`
+(or in `PISWITCH_TOKEN` on the machine).
+
+1. Run `piswitch setup` (`bun run setup` in a checkout). It generates a token
+   if `~/.pi/agent/pi-switch.json` has none, writes the file, and prints the
+   server command with `PISWITCH_TOKEN` set.
+2. If the token is already in `~/.pi/agent/pi-switch.json`, start the server
+   with `PISWITCH_TOKEN` set to that file's `token` value.
+
 ### A single binary & release bundle
 
 `bun run build` emits the web build under `packages/web/dist` and bundles all
