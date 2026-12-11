@@ -175,16 +175,17 @@ about it survives on the server.
 Check these in order:
 
 1. In the terminal, run `/piswitch status` (or read the `pi-switch` line under
-   the editor). `pi-switch: connected` means the extension still holds its
-   socket to the server and keeps heartbeating; `pi-switch: reconnecting` means
-   it does not. The server decides which state the instance is in: a heartbeat
-   that reaches it returns a `stale` instance to `live` in place, so an instance
-   still greyed while the status says `connected` is one whose heartbeats the
-   server is not receiving. To bring the socket back, reconnect with
-   `/piswitch server <ws-url>` or
-   `/piswitch setup <ws-url> <token> [machine-name]`: inside the grace period
-   the same instance returns to `live`, and after it the extension binds afresh
-   and the instance rejoins the tree.
+   the editor). The line has two forms that mean the socket is held:
+   `pi-switch: connected` when no web client is watching, and
+   `pi-switch: 2 web` when two web clients are. `pi-switch: reconnecting` means
+   it is not held. The server decides which state the instance is in: only the
+   extension's own automatic reconnect dials again with the same binding, so
+   the heartbeat that follows returns the same `stale` instance to `live` in
+   place. An instance still greyed while the line reports web clients is one
+   whose heartbeats the server is not receiving. `/piswitch server <ws-url>`
+   and `/piswitch setup <ws-url> <token> [machine-name]` are not that
+   reconnect: each one ends the binding and binds afresh, so a new instance
+   joins the tree in place of the old one.
 2. Read the server's command to see the two windows: `--stale-after-ms` is the
    missed-heartbeat window before an instance is `stale`, and `--gone-after-ms`
    is the stale window before it is `gone`. A `stale` instance is inside the
