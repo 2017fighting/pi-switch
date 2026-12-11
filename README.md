@@ -155,10 +155,10 @@ Check these in order:
 2. If the web client is opened at a proxied or otherwise non-default URL, check
    that the server was started with `--allow-origin` set to that origin (or
    `PISWITCH_ALLOW_ORIGIN`): the server refuses the web client's hop from any
-   origin other than its own.
-3. If both are right, start the server with `--log-level debug` and read its
-   output while the terminal and the web client try again: every hop it accepts
-   and every one it turns away is logged there.
+   origin other than its own. If both are right, start the server with
+   `--log-level debug` and read its output while the terminal and the web
+   client try again: every hop it accepts and every one it turns away is
+   logged there.
 
 ### An instance shows as stale or gone while the terminal is open
 
