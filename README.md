@@ -160,6 +160,38 @@ Check these in order:
    output while the terminal and the web client try again: every hop it accepts
    and every one it turns away is logged there.
 
+### An instance shows as stale or gone while the terminal is open
+
+The terminal is still open, but the web client's tree shows the instance greyed
+and read-only, or no longer shows it at all.
+
+Both are liveness states of the instance, not of the terminal. The extension
+heartbeats to the server while it is bound. When those heartbeats stop, the
+instance stays in the tree as `stale` for the grace period: greyed and
+read-only, so no command reaches it. When the grace period runs out before a
+heartbeat arrives, the instance is `gone`: it has left the tree, and nothing
+about it survives on the server.
+
+Check these in order:
+
+1. In the terminal, run `/piswitch status` (or read the `pi-switch` line under
+   the editor). `pi-switch: connected` means the extension still holds its
+   socket to the server and keeps heartbeating; `pi-switch: reconnecting` means
+   it does not. The server decides which state the instance is in: a heartbeat
+   that reaches it returns a `stale` instance to `live` in place, so an instance
+   still greyed while the status says `connected` is one whose heartbeats the
+   server is not receiving. To bring the socket back, reconnect with
+   `/piswitch server <ws-url>` or
+   `/piswitch setup <ws-url> <token> [machine-name]`: inside the grace period
+   the same instance returns to `live`, and after it the extension binds afresh
+   and the instance rejoins the tree.
+2. Read the server's command to see the two windows: `--stale-after-ms` is the
+   missed-heartbeat window before an instance is `stale`, and `--gone-after-ms`
+   is the stale window before it is `gone`. A `stale` instance is inside the
+   grace period; one that has left the tree has passed it. If the states are
+   still unclear, start the server with `--log-level debug` and read its output
+   while the extension connects and disconnects.
+
 ### A single binary & release bundle
 
 `bun run build` emits the web build under `packages/web/dist` and bundles all
