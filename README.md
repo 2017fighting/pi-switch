@@ -155,10 +155,13 @@ Check these in order:
 2. If the web client is opened at a proxied or otherwise non-default URL, check
    that the server was started with `--allow-origin` set to that origin (or
    `PISWITCH_ALLOW_ORIGIN`): the server refuses the web client's hop from any
-   origin other than its own. If both are right, start the server with
-   `--log-level debug` and read its output while the terminal and the web
-   client try again: every hop it accepts and every one it turns away is
-   logged there.
+   origin other than its own. If both are right, watch the server's output while
+   the terminal and the web client try again: the server writes JSON lines to
+   stderr, and every hop it accepts and every one it turns away already prints
+   there at the default `info` level. `--log-level` only changes which levels
+   print: `--log-level silent` hides those lines, and `debug` or `trace` print
+   everything `info` prints plus whatever is logged at those levels (nothing
+   today).
 
 ### An instance shows as stale or gone while the terminal is open
 
@@ -189,8 +192,12 @@ Check these in order:
    missed-heartbeat window before an instance is `stale`, and `--gone-after-ms`
    is the stale window before it is `gone`. A `stale` instance is inside the
    grace period; one that has left the tree has passed it. If the states are
-   still unclear, start the server with `--log-level debug` and read its output
-   while the extension connects and disconnects.
+   still unclear, watch the server's output while the extension connects and
+   stops: at the default `info` level it prints a line when an instance joins,
+   when it leaves, and when it is dropped because its socket closed without a
+   goodbye. A dropped instance is the one that stays listed, greyed, until the
+   grace period runs out. Only `--log-level silent` hides those lines; `debug`
+   and `trace` add nothing to them today.
 
 ### A single binary & release bundle
 
