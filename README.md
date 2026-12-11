@@ -105,7 +105,102 @@ in every shell. An env value wins over the file, is validated, and
 `/piswitch status` names it when it is in effect; the file still holds the
 fallback every other shell uses.
 
-### A single binary & release bundle
+## Troubleshooting
+
+Each entry starts with what you see, then what it means in PiSwitch's terms,
+then the checks to run in order.
+
+### The server refuses to start
+
+The server exits instead of starting, and prints `PISWITCH_TOKEN must be set to
+the shared token the extension presents.`
+
+The server checks every extension against `PISWITCH_TOKEN`, and it has no token
+to check against, so it refuses to start rather than open the extension hop
+unauthenticated. The token is the server's whole secret: the extension presents
+it on `/ext`, and the extension keeps its copy in `~/.pi/agent/pi-switch.json`
+(or in `PISWITCH_TOKEN` on the machine).
+
+1. Run `piswitch setup` (`bun run setup` in a checkout). It generates a token
+   if `~/.pi/agent/pi-switch.json` has none, writes the file, and prints the
+   server command with `PISWITCH_TOKEN` set.
+2. If the token is already in `~/.pi/agent/pi-switch.json`, start the server
+   with `PISWITCH_TOKEN` set to that file's `token` value.
+
+### An instance never appears in the tree
+
+The terminal is open, but the web client's tree shows no instance for it.
+
+An instance comes into being when the extension binds, and it enters the tree
+when the server accepts the binding the extension announces and lets the web
+client's own hop through. Three things break that chain:
+
+- the extension is not bound, so nothing was announced;
+- the extension's token differs from the server's `PISWITCH_TOKEN`, so the
+  server turns the announcement away;
+- the web client's origin is not allowed, so its hop is refused and the tree
+  never arrives.
+
+Check these in order:
+
+1. Check the extension's binding and token. In the terminal, `/piswitch status`
+   shows the extension's state, the machine id, the server and where it came
+   from, and the config path: an extension that is not bound announces no
+   instance, and a missing token leaves the dim `pi-switch: no token` status
+   line. Then compare the `token` in `~/.pi/agent/pi-switch.json` against the
+   `PISWITCH_TOKEN` the server was started with; they must be the same value,
+   and a `PISWITCH_TOKEN` exported in the terminal's shell wins over the file's.
+   `/piswitch setup <ws-url> <token> [machine-name]` saves both and connects
+   immediately, so the instance appears without a restart.
+2. If the web client is opened at a proxied or otherwise non-default URL, check
+   that the server was started with `--allow-origin` set to that origin (or
+   `PISWITCH_ALLOW_ORIGIN`): the server refuses the web client's hop from any
+   origin other than its own. If both are right, watch the server's output while
+   the terminal and the web client try again: the server writes JSON lines to
+   stderr, and every hop it accepts and every one it turns away already prints
+   there at the default `info` level. `--log-level` only changes which levels
+   print: `--log-level silent` hides those lines, and `debug` or `trace` print
+   everything `info` prints plus whatever is logged at those levels (nothing
+   today).
+
+### An instance shows as stale or gone while the terminal is open
+
+The terminal is still open, but the web client's tree shows the instance greyed
+and read-only, or no longer shows it at all.
+
+Both are liveness states of the instance, not of the terminal. The extension
+heartbeats to the server while it is bound. When those heartbeats stop, the
+instance stays in the tree as `stale` for the grace period: greyed and
+read-only, so no command reaches it. When the grace period runs out before a
+heartbeat arrives, the instance is `gone`: it has left the tree, and nothing
+about it survives on the server.
+
+Check these in order:
+
+1. In the terminal, run `/piswitch status` (or read the `pi-switch` line under
+   the editor). The line has two forms that mean the socket is held:
+   `pi-switch: connected` when no web client is watching, and
+   `pi-switch: 2 web` when two web clients are. `pi-switch: reconnecting` means
+   it is not held. The server decides which state the instance is in: only the
+   extension's own automatic reconnect dials again with the same binding, so
+   the heartbeat that follows returns the same `stale` instance to `live` in
+   place. An instance still greyed while the line reports web clients is one
+   whose heartbeats the server is not receiving. `/piswitch server <ws-url>`
+   and `/piswitch setup <ws-url> <token> [machine-name]` are not that
+   reconnect: each one ends the binding and binds afresh, so a new instance
+   joins the tree in place of the old one.
+2. Read the server's command to see the two windows: `--stale-after-ms` is the
+   missed-heartbeat window before an instance is `stale`, and `--gone-after-ms`
+   is the stale window before it is `gone`. A `stale` instance is inside the
+   grace period; one that has left the tree has passed it. If the states are
+   still unclear, watch the server's output while the extension connects and
+   stops: at the default `info` level it prints a line when an instance joins,
+   when it leaves, and when it is dropped because its socket closed without a
+   goodbye. A dropped instance is the one that stays listed, greyed, until the
+   grace period runs out. Only `--log-level silent` hides those lines; `debug`
+   and `trace` add nothing to them today.
+
+## A single binary & release bundle
 
 `bun run build` emits the web build under `packages/web/dist` and bundles all
 workspace packages; the server reads the SPA from disk in development. For
@@ -131,7 +226,7 @@ bun run build:release
 bun run build:release --archive dist/piswitch.tar.gz
 ```
 
-### Container image (GHCR)
+## Container image (GHCR)
 
 Multi-arch images (`linux/amd64`, `linux/arm64`, non-root distroless) are
 published to `ghcr.io/2017fighting/pi-switch`:
