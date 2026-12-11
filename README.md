@@ -200,7 +200,7 @@ Check these in order:
    grace period runs out. Only `--log-level silent` hides those lines; `debug`
    and `trace` add nothing to them today.
 
-### A single binary & release bundle
+## A single binary & release bundle
 
 `bun run build` emits the web build under `packages/web/dist` and bundles all
 workspace packages; the server reads the SPA from disk in development. For
@@ -226,7 +226,7 @@ bun run build:release
 bun run build:release --archive dist/piswitch.tar.gz
 ```
 
-### Container image (GHCR)
+## Container image (GHCR)
 
 Multi-arch images (`linux/amd64`, `linux/arm64`, non-root distroless) are
 published to `ghcr.io/2017fighting/pi-switch`:
